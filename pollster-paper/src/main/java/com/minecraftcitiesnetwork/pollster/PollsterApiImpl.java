@@ -29,6 +29,6 @@ public final class PollsterApiImpl implements PollsterApi {
 
     @Override
     public @NotNull CompletableFuture<Boolean> hasCompleted(@NotNull String id, @NotNull UUID player) {
-        return this.service.completed(player).thenApply(done -> done.contains(id));
+        return this.service.hasCompleted(id, player);
     }
 }

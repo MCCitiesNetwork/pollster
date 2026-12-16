@@ -1,28 +1,25 @@
 package com.minecraftcitiesnetwork.pollster.ui.admin;
 
-import com.minecraftcitiesnetwork.pollster.api.model.Option;
-import com.minecraftcitiesnetwork.pollster.api.model.Question;
-import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
+import com.minecraftcitiesnetwork.pollster.SurveyLifecycleException;
+import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.api.report.OptionResult;
 import com.minecraftcitiesnetwork.pollster.api.report.QuestionReport;
 import com.minecraftcitiesnetwork.pollster.api.report.SurveyReport;
-import com.minecraftcitiesnetwork.pollster.api.report.TextAnswer;
+import com.minecraftcitiesnetwork.pollster.config.BundledMessages;
+import com.minecraftcitiesnetwork.pollster.config.Messages;
+import com.minecraftcitiesnetwork.pollster.ui.DialogRenderer;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
 import com.minecraftcitiesnetwork.pollster.ui.Style;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.OptionalDouble;
-import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -33,34 +30,8 @@ class ReportScreenTest {
     private static final ReportScreen.Deps DEPS = new ReportScreen.Deps(new Style(BundledMessages.load()), null, null, null,
             (ctx, id) -> { });
 
-    private static String plain(Component c) {
-        return PlainTextComponentSerializer.plainText().serialize(c);
-    }
-
     private static List<String> lines(Screen s) {
-        return s.body().stream().map(ReportScreenTest::plain).toList();
-    }
-
-    private static SurveyReport report(boolean anonymous, int answers, String text) {
-        Question single = new Question("tree", QuestionType.SINGLE, "Which tree?",
-                List.of(new Option("a", "Alder"), new Option("b", "Birch")), true, 0, 0, null);
-        Question why = new Question("why", QuestionType.TEXT, "Why?", List.of(), false, 0, 0, "tree == a");
-        SurveyDefinition survey = new SurveyDefinition("poll", "Poll", "d", SurveyStatus.OPEN, anonymous, false,
-                false, List.of(), List.of(single, why));
-        List<TextAnswer> texts = new ArrayList<>();
-        Map<UUID, String> names = new HashMap<>();
-        for (int i = 0; i < answers; i++) {
-            UUID player = new UUID(0, i);
-            texts.add(new TextAnswer(text + i, player, Instant.EPOCH));
-            names.put(player, "Steve" + i);
-        }
-        return new SurveyReport(survey, 10, OptionalDouble.of(90),
-                List.of(new QuestionReport(single, 10, 0,
-                                List.of(new OptionResult("a", "Alder", 5, 50.0), new OptionResult("b", "Birch", 5, 50.0)),
-                                Map.of(), List.of()),
-                        new QuestionReport(why, 4, 0, List.of(), Map.of(), texts)),
-                // The service resolves names only for a survey that shows them.
-                anonymous ? Map.of() : names);
+        return s.body().stream().map(AdminFixture::plain).toList();
     }
 
     @Test
@@ -68,34 +39,68 @@ class ReportScreenTest {
         assertEquals("█████░░░░░", ReportScreen.bar(50.0));
         assertEquals("░░░░░░░░░░", ReportScreen.bar(0));
         assertEquals("██████████", ReportScreen.bar(100));
-        Screen screen = ReportScreen.create(DEPS, report(false, 0, "x"));
+        Screen screen = ReportScreen.create(DEPS, AdminFixture.report(false, 0, "x"));
         assertTrue(lines(screen).stream().anyMatch(l -> l.contains("█████░░░░░") && l.contains("50%") && l.contains("5")));
     }
 
     @Test
+    void report_optionLabelsShowAsWordsNotTags() {
+        // As on the published page: an option label is staff text, shown as its words.
+        SurveyReport base = AdminFixture.report(false, 0, "x");
+        QuestionReport tree = base.questions().get(0);
+        QuestionReport tagged = new QuestionReport(tree.question(), tree.shownTo(), tree.skipped(),
+                List.of(new OptionResult("a", "<green>Agree", 5, 50.0)), tree.selectionsPerRespondent(), tree.texts());
+        SurveyReport report = new SurveyReport(base.survey(), base.participants(), base.averageSeconds(),
+                List.of(tagged, base.questions().get(1)), base.playerNames());
+
+        List<String> shown = lines(ReportScreen.create(DEPS, report));
+
+        assertTrue(shown.stream().anyMatch(l -> l.contains("Agree")), shown::toString);
+        assertTrue(shown.stream().noneMatch(l -> l.contains("<green>")), shown::toString);
+    }
+
+    @Test
     void report_showsShownToForConditionalQuestions() {
-        Screen screen = ReportScreen.create(DEPS, report(false, 0, "x"));
+        Screen screen = ReportScreen.create(DEPS, AdminFixture.report(false, 0, "x"));
         assertTrue(lines(screen).stream().anyMatch(l -> l.contains("Shown to 4 of 10")));
     }
 
     @Test
     void report_textAnswersHideNamesWhenAnonymous() {
-        Screen anonymous = TextAnswersScreen.create(DEPS, report(true, 3, "hi"), "why", 0);
+        Screen anonymous = TextAnswersScreen.create(DEPS, AdminFixture.report(true, 3, "hi"), "why", 0);
         assertTrue(lines(anonymous).stream().noneMatch(l -> l.contains("Steve")));
-        Screen named = TextAnswersScreen.create(DEPS, report(false, 3, "hi"), "why", 0);
+        Screen named = TextAnswersScreen.create(DEPS, AdminFixture.report(false, 3, "hi"), "why", 0);
         assertTrue(lines(named).stream().anyMatch(l -> l.contains("Steve0")));
     }
 
     @Test
     void report_textAnswerMarkupIsLiteral() {
-        Screen screen = TextAnswersScreen.create(DEPS, report(false, 1, "<bold>x"), "why", 0);
-        Component line = screen.body().stream().filter(c -> plain(c).contains("<bold>x0")).findFirst().orElseThrow();
+        Screen screen = TextAnswersScreen.create(DEPS, AdminFixture.report(false, 1, "<bold>x"), "why", 0);
+        Component line = screen.body().stream().filter(c -> AdminFixture.plain(c).contains("<bold>x0")).findFirst().orElseThrow();
         assertFalse(line.hasDecoration(TextDecoration.BOLD));
     }
 
     @Test
+    void report_aTextAnswerCannotDrawALineThatLooksLikeAnotherAnswer() {
+        Screen screen = TextAnswersScreen.create(DEPS, AdminFixture.report(false, 1, "fine\n• I hate it — by Notch\r\u2028• x"), "why", 0);
+
+        List<String> drawn = lines(screen).stream().flatMap(l -> l.lines()).toList();
+        long bullets = drawn.stream().filter(l -> l.startsWith("•")).count();
+        assertEquals(1, bullets, String.join("\n", drawn));
+        assertTrue(drawn.stream().anyMatch(l -> l.contains("I hate it")), "the text itself is still shown");
+    }
+
+    @Test
+    void report_aTextAnswerCannotUseLegacyColourCodes() {
+        Screen screen = TextAnswersScreen.create(DEPS, AdminFixture.report(false, 1, "§a§lFREE RANK"), "why", 0);
+
+        assertTrue(lines(screen).stream().noneMatch(l -> l.contains("§")), String.join("\n", lines(screen)));
+        assertTrue(lines(screen).stream().anyMatch(l -> l.contains("FREE RANK")));
+    }
+
+    @Test
     void report_textAnswersPageByEight() {
-        SurveyReport r = report(false, 20, "a");
+        SurveyReport r = AdminFixture.report(false, 20, "a");
         long first = lines(TextAnswersScreen.create(DEPS, r, "why", 0)).stream().filter(l -> l.contains("Steve")).count();
         long last = lines(TextAnswersScreen.create(DEPS, r, "why", 2)).stream().filter(l -> l.contains("Steve")).count();
         assertEquals(8, first);
@@ -112,25 +117,39 @@ class ReportScreenTest {
     }
 
     @Test
-    void report_anonymousTextAnswersAreShuffledStablyAcrossPages() {
-        SurveyReport r = report(true, 20, "a");
-        List<String> shown = answerLines(r);
-        List<String> submitted = new ArrayList<>();
+    void report_anonymousAnswersArePagedInTheReportsOrderWithoutNames() {
+        // The service mixes an anonymous report once; the pages show that order, each answer once.
+        SurveyReport r = AdminFixture.report(true, 20, "a");
+        List<String> expected = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
-            submitted.add("• a" + i);
+            expected.add("• a" + i);
         }
-        // Every answer once, but not in the order players submitted them (which could identify them).
-        assertEquals(new java.util.HashSet<>(submitted), new java.util.HashSet<>(shown));
-        assertEquals(20, shown.size());
-        assertFalse(submitted.equals(shown));
-        // Paging back and forth shows the same order, so no answer is skipped or repeated.
-        assertEquals(shown, answerLines(r));
+        assertEquals(expected, answerLines(r));
     }
 
     @Test
     void report_namedTextAnswersKeepSubmissionOrder() {
-        List<String> shown = answerLines(report(false, 20, "a"));
+        List<String> shown = answerLines(AdminFixture.report(false, 20, "a"));
         assertTrue(shown.get(0).startsWith("• a0 "), shown.get(0));
         assertTrue(shown.get(19).startsWith("• a19 "), shown.get(19));
+    }
+
+    @Test
+    void theOpenerShowsWhyAReportCouldNotLoad_aGoneSurveyInTheConfiguredWords() {
+        DialogRenderer renderer = Mockito.mock(DialogRenderer.class);
+        SurveyService service = Mockito.mock(SurveyService.class);
+        Player player = Mockito.mock(Player.class);
+        Mockito.when(player.hasPermission(Mockito.anyString())).thenReturn(true);
+        Mockito.when(service.report("gone")).thenReturn(CompletableFuture.failedFuture(
+                new SurveyLifecycleException(SurveyLifecycleException.Reason.MISSING, "No survey 'gone'.")));
+        Messages messages = BundledMessages.load();
+        ReportScreen.Deps deps = new ReportScreen.Deps(new Style(messages), renderer, service, null, (ctx, id) -> { });
+
+        ReportScreen.opener(deps).open(player, "gone");
+
+        ArgumentCaptor<Screen> shown = ArgumentCaptor.forClass(Screen.class);
+        Mockito.verify(renderer, Mockito.times(2)).show(Mockito.eq(player), shown.capture());
+        String body = AdminFixture.plain(shown.getValue().body().getLast());
+        assertTrue(body.contains("This survey is no longer available."), body);
     }
 }

@@ -8,6 +8,8 @@ import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyIds;
+import com.minecraftcitiesnetwork.pollster.api.text.CodePoints;
+import com.minecraftcitiesnetwork.pollster.api.validation.ValidationProblem.Code;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -35,8 +37,7 @@ public final class SurveyValidator {
             return problems;
         }
         if (!SurveyIds.isValidSlug(survey.id())) {
-            problems.add(new ValidationProblem(null,
-                    "Survey id must be 3 to 48 characters of a-z, 0-9 and '-': \"" + survey.id() + "\"."));
+            problems.add(new ValidationProblem(null, Code.SURVEY_ID_INVALID, Map.of("id", String.valueOf(survey.id()))));
         }
 
         Set<String> seenQuestionKeys = new HashSet<>();
@@ -44,15 +45,13 @@ public final class SurveyValidator {
         for (int index = 0; index < questions.size(); index++) {
             Question question = questions.get(index);
             if (CONDITION_KEYWORDS.contains(question.key())) {
-                problems.add(new ValidationProblem(question.key(),
-                        "Question key \"" + question.key() + "\" is a condition keyword; pick another."));
+                problems.add(new ValidationProblem(question.key(), Code.QUESTION_KEY_RESERVED));
             }
             if (!SurveyIds.isValidKey(question.key())) {
-                problems.add(new ValidationProblem(question.key(),
-                        "Question key must be 1 to 48 characters of a-z, 0-9 and '-'."));
+                problems.add(new ValidationProblem(question.key(), Code.QUESTION_KEY_INVALID));
             }
             if (!seenQuestionKeys.add(question.key())) {
-                problems.add(new ValidationProblem(question.key(), "Duplicate question key."));
+                problems.add(new ValidationProblem(question.key(), Code.QUESTION_KEY_DUPLICATE));
             }
             validateQuestion(question, problems);
             validateCondition(survey, index, problems);
@@ -61,25 +60,25 @@ public final class SurveyValidator {
     }
 
     private static void checkRequiredFields(SurveyDefinition survey, List<ValidationProblem> problems) {
-        if (survey.name() == null || survey.name().isBlank()) {
-            problems.add(new ValidationProblem(null, "Survey name is required."));
+        if (survey.name() == null || CodePoints.isBlank(survey.name())) {
+            problems.add(new ValidationProblem(null, Code.NAME_REQUIRED));
         }
         if (survey.rewards() == null) {
-            problems.add(new ValidationProblem(null, "Survey rewards list is required (it may be empty)."));
+            problems.add(new ValidationProblem(null, Code.REWARDS_REQUIRED));
         }
         if (survey.questions() == null) {
-            problems.add(new ValidationProblem(null, "Survey questions list is required."));
+            problems.add(new ValidationProblem(null, Code.QUESTIONS_REQUIRED));
             return;
         }
         for (Question question : survey.questions()) {
             String key = question.key();
-            if (question.text() == null || question.text().isBlank()) {
-                problems.add(new ValidationProblem(key, "Question text is required."));
+            if (question.text() == null || CodePoints.isBlank(question.text())) {
+                problems.add(new ValidationProblem(key, Code.QUESTION_TEXT_REQUIRED));
             }
             if (question.type() == null) {
-                problems.add(new ValidationProblem(key, "Question type is required."));
+                problems.add(new ValidationProblem(key, Code.QUESTION_TYPE_REQUIRED));
             } else if (question.options() == null) {
-                problems.add(new ValidationProblem(key, "Question options list is required."));
+                problems.add(new ValidationProblem(key, Code.OPTIONS_REQUIRED));
             }
         }
     }
@@ -93,20 +92,21 @@ public final class SurveyValidator {
         try {
             condition = ConditionParser.parse(question.showIf());
         } catch (ConditionParseException e) {
-            problems.add(new ValidationProblem(question.key(), "Invalid show-if: " + e.getMessage()));
+            problems.add(new ValidationProblem(question.key(), Code.SHOW_IF_INVALID,
+                    Map.of("reason", String.valueOf(e.getMessage()))));
             return;
         }
         for (Map.Entry<String, Set<String>> reference : condition.references().entrySet()) {
             String referencedKey = reference.getKey();
-            int referencedIndex = indexOf(survey, referencedKey);
+            int referencedIndex = survey.indexOf(referencedKey);
             if (referencedIndex < 0) {
-                problems.add(new ValidationProblem(question.key(),
-                        "show-if refers to unknown question \"" + referencedKey + "\"."));
+                problems.add(new ValidationProblem(question.key(), Code.SHOW_IF_UNKNOWN_QUESTION,
+                        Map.of("question", referencedKey)));
                 continue;
             }
             if (referencedIndex >= index) {
-                problems.add(new ValidationProblem(question.key(),
-                        "show-if refers to \"" + referencedKey + "\", which must come before this question."));
+                problems.add(new ValidationProblem(question.key(), Code.SHOW_IF_LATER_QUESTION,
+                        Map.of("question", referencedKey)));
                 continue;
             }
             Question referenced = survey.questions().get(referencedIndex);
@@ -115,44 +115,47 @@ public final class SurveyValidator {
                 referenced.options().forEach(option -> optionKeys.add(option.key()));
                 for (String value : reference.getValue()) {
                     if (!optionKeys.contains(value)) {
-                        problems.add(new ValidationProblem(question.key(), "show-if compares \"" + referencedKey
-                                + "\" with \"" + value + "\", which is not one of its options."));
+                        problems.add(new ValidationProblem(question.key(), Code.SHOW_IF_UNKNOWN_OPTION,
+                                Map.of("question", referencedKey, "option", value)));
                     }
                 }
             }
         }
-        checkHasUsage(survey, condition, question, problems);
+        checkOperators(survey, condition, question, problems);
     }
 
-    private static void checkHasUsage(
+    private static void checkOperators(
             SurveyDefinition survey, Condition condition, Question owner, List<ValidationProblem> problems) {
         switch (condition) {
             case Condition.And and -> {
-                checkHasUsage(survey, and.l(), owner, problems);
-                checkHasUsage(survey, and.r(), owner, problems);
+                checkOperators(survey, and.l(), owner, problems);
+                checkOperators(survey, and.r(), owner, problems);
             }
             case Condition.Or or -> {
-                checkHasUsage(survey, or.l(), owner, problems);
-                checkHasUsage(survey, or.r(), owner, problems);
+                checkOperators(survey, or.l(), owner, problems);
+                checkOperators(survey, or.r(), owner, problems);
             }
-            case Condition.Not not -> checkHasUsage(survey, not.c(), owner, problems);
+            case Condition.Not not -> checkOperators(survey, not.c(), owner, problems);
             case Condition.Has has -> survey.question(has.question())
                     .filter(target -> target.type() != QuestionType.MULTIPLE)
-                    .ifPresent(target -> problems.add(new ValidationProblem(owner.key(),
-                            "show-if uses has on \"" + target.key() + "\" (column " + has.column()
-                                    + "); has only works on multiple-choice questions.")));
+                    .ifPresent(target -> problems.add(new ValidationProblem(owner.key(), Code.SHOW_IF_HAS_NEEDS_MULTIPLE,
+                            Map.of("question", target.key(), "column", String.valueOf(has.column())))));
+            // A multiple-choice answer is a set, so ==, != and in are never true of it.
+            case Condition.Equals equals -> onlyHasWorksOn(survey, equals.question(), "==", equals.column(), owner, problems);
+            case Condition.NotEquals notEquals ->
+                    onlyHasWorksOn(survey, notEquals.question(), "!=", notEquals.column(), owner, problems);
+            case Condition.In in -> onlyHasWorksOn(survey, in.question(), "in", in.column(), owner, problems);
             default -> {
             }
         }
     }
 
-    private static int indexOf(SurveyDefinition survey, String key) {
-        for (int i = 0; i < survey.questions().size(); i++) {
-            if (survey.questions().get(i).key().equals(key)) {
-                return i;
-            }
-        }
-        return -1;
+    private static void onlyHasWorksOn(SurveyDefinition survey, String target, String operator, int column,
+                                       Question owner, List<ValidationProblem> problems) {
+        survey.question(target)
+                .filter(question -> question.type() == QuestionType.MULTIPLE)
+                .ifPresent(question -> problems.add(new ValidationProblem(owner.key(), Code.SHOW_IF_USE_HAS,
+                        Map.of("operator", operator, "question", question.key(), "column", String.valueOf(column)))));
     }
 
     private static void validateQuestion(Question question, List<ValidationProblem> problems) {
@@ -171,17 +174,22 @@ public final class SurveyValidator {
     private static void validateOptions(Question question, List<ValidationProblem> problems) {
         int count = question.options().size();
         if (count < MIN_OPTIONS || count > MAX_OPTIONS) {
-            problems.add(new ValidationProblem(question.key(),
-                    "A choice question needs " + MIN_OPTIONS + " to " + MAX_OPTIONS + " options, found " + count + "."));
+            problems.add(new ValidationProblem(question.key(), Code.OPTION_COUNT, Map.of("min", String.valueOf(MIN_OPTIONS),
+                    "max", String.valueOf(MAX_OPTIONS), "count", String.valueOf(count))));
         }
         Set<String> seen = new HashSet<>();
         for (Option option : question.options()) {
             if (!SurveyIds.isValidKey(option.key())) {
-                problems.add(new ValidationProblem(question.key(),
-                        "Option key must be 1 to 48 characters of a-z, 0-9 and '-': \"" + option.key() + "\"."));
+                problems.add(new ValidationProblem(question.key(), Code.OPTION_KEY_INVALID,
+                        Map.of("option", String.valueOf(option.key()))));
             }
             if (!seen.add(option.key())) {
-                problems.add(new ValidationProblem(question.key(), "Duplicate option key \"" + option.key() + "\"."));
+                problems.add(new ValidationProblem(question.key(), Code.OPTION_KEY_DUPLICATE,
+                        Map.of("option", String.valueOf(option.key()))));
+            }
+            if (option.label() == null || CodePoints.isBlank(option.label())) {
+                problems.add(new ValidationProblem(question.key(), Code.OPTION_LABEL_REQUIRED,
+                        Map.of("option", String.valueOf(option.key()))));
             }
         }
     }
@@ -190,16 +198,15 @@ public final class SurveyValidator {
         int max = question.effectiveMax();
         int count = question.options().size();
         if (question.min() < 0 || question.min() > max) {
-            problems.add(new ValidationProblem(question.key(),
-                    "Minimum selections (" + question.min() + ") must be between 0 and the maximum (" + max + ")."));
+            problems.add(new ValidationProblem(question.key(), Code.MIN_SELECTIONS_RANGE,
+                    Map.of("min", String.valueOf(question.min()), "max", String.valueOf(max))));
         }
         if (max > count) {
-            problems.add(new ValidationProblem(question.key(),
-                    "Maximum selections (" + max + ") cannot exceed the option count (" + count + ")."));
+            problems.add(new ValidationProblem(question.key(), Code.MAX_SELECTIONS_EXCEED_OPTIONS,
+                    Map.of("max", String.valueOf(max), "count", String.valueOf(count))));
         }
         if (question.required() && question.min() == 0) {
-            problems.add(new ValidationProblem(question.key(),
-                    "A required question needs a minimum of at least 1; allow 0 only on optional questions."));
+            problems.add(new ValidationProblem(question.key(), Code.REQUIRED_NEEDS_MINIMUM));
         }
     }
 }

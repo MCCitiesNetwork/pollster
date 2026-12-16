@@ -11,9 +11,12 @@ public final class ConditionParser {
 
     private final List<Token> tokens;
     private static final int MAX_DEPTH = 32;
+    /** Comparisons and permission checks in one condition; the editor's 500 characters fit about 25. */
+    static final int MAX_TERMS = 64;
 
     private int index;
     private int depth;
+    private int terms;
 
     private ConditionParser(List<Token> tokens) {
         this.tokens = tokens;
@@ -72,6 +75,7 @@ public final class ConditionParser {
                 return inner;
             }
             case PERMISSION -> {
+                countTerm(token);
                 advance();
                 expect(Token.Type.LPAREN, "'('");
                 String node = expect(Token.Type.STRING, "a quoted permission node").text();
@@ -79,6 +83,7 @@ public final class ConditionParser {
                 return new Condition.HasPermission(node, token.column());
             }
             case ANSWER -> {
+                countTerm(token);
                 return comparison();
             }
             default -> throw new ConditionParseException(
@@ -141,6 +146,15 @@ public final class ConditionParser {
         this.depth++;
         if (this.depth > MAX_DEPTH) {
             throw new ConditionParseException("Nested more than " + MAX_DEPTH + " levels deep", at.column());
+        }
+    }
+
+    // and/or chains are parsed in a loop but build one tree level per term, and evaluating,
+    // hashing and validating the tree all recurse through it, so the term count is bounded too.
+    private void countTerm(Token at) throws ConditionParseException {
+        this.terms++;
+        if (this.terms > MAX_TERMS) {
+            throw new ConditionParseException("More than " + MAX_TERMS + " comparisons in one condition", at.column());
         }
     }
 

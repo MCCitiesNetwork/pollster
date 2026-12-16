@@ -33,10 +33,13 @@ repositories {
     }
 }
 
+// A precompiled script plugin has no type-safe `libs` accessor, so it looks the catalog up by name.
+val libs = the<VersionCatalogsExtension>().named("libs")
+
 dependencies {
-    compileOnly("org.jetbrains:annotations:26.0.2-1")
-    testCompileOnly("org.jetbrains:annotations:26.0.2-1")
-    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    compileOnly(libs.findLibrary("jetbrains-annotations").get())
+    testCompileOnly(libs.findLibrary("jetbrains-annotations").get())
+    testImplementation(platform(libs.findLibrary("junit-bom").get()))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

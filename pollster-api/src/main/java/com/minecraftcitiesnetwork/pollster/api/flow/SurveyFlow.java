@@ -7,6 +7,7 @@ import com.minecraftcitiesnetwork.pollster.api.condition.ConditionParser;
 import com.minecraftcitiesnetwork.pollster.api.model.Option;
 import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
+import com.minecraftcitiesnetwork.pollster.api.text.CodePoints;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -81,6 +82,50 @@ public final class SurveyFlow {
             return Optional.empty();
         }
         return Optional.of(this.survey.questions().get(this.cursor));
+    }
+
+    /**
+     * Whether the flow may be saved: it is on the review, and every question shown right now has an
+     * answer, a required one not skipped.
+     */
+    public boolean isComplete() {
+        return current().isEmpty() && firstUnanswered() < 0;
+    }
+
+    /**
+     * Moves the review back to the first shown question that still needs an answer, if there is
+     * one. Visibility is worked out again here, because a permission can change after the player
+     * reached the review and show a question they were never asked.
+     *
+     * @return whether the flow moved; false while on a question or when nothing is missing
+     */
+    public boolean returnToUnanswered() {
+        if (current().isPresent()) {
+            return false;
+        }
+        int missing = firstUnanswered();
+        if (missing < 0) {
+            return false;
+        }
+        this.cursor = missing;
+        this.step++;
+        return true;
+    }
+
+    /** The first shown question with no answer, or a required one skipped; -1 when there is none. */
+    private int firstUnanswered() {
+        List<Boolean> visible = visibility();
+        for (int i = 0; i < visible.size(); i++) {
+            if (!visible.get(i)) {
+                continue;
+            }
+            Question question = this.survey.questions().get(i);
+            Answer answer = this.given.get(question.key());
+            if (answer == null || question.required() && answer instanceof Answer.Skipped) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     public AnswerResult answer(Answer answer) {
@@ -231,7 +276,7 @@ public final class SurveyFlow {
                 if (!(answer instanceof Answer.Text text)) {
                     yield AnswerResult.Reason.WRONG_TYPE;
                 }
-                if (text.value().isBlank()) {
+                if (CodePoints.isBlank(text.value())) {
                     yield AnswerResult.Reason.REQUIRED;
                 }
                 yield text.value().length() > this.textMax ? AnswerResult.Reason.TOO_LONG : null;
@@ -259,7 +304,7 @@ public final class SurveyFlow {
     }
 
     private static boolean isEmpty(Answer answer) {
-        return answer instanceof Answer.Text text && text.value().isBlank()
+        return answer instanceof Answer.Text text && CodePoints.isBlank(text.value())
                 || answer instanceof Answer.Choices choices && choices.optionKeys().isEmpty();
     }
 

@@ -8,14 +8,28 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew build
-      - uses: actions/upload-artifact@v4
+      # SnapshotBuilderTest writes the plugin's real report JSON into the viewer's fixtures. If that
+      # output changed, the committed fixtures are stale and the viewer was tested against old data.
+      - name: Viewer fixtures match the plugin's output
+        run: git diff --exit-code -- pollster-viewer/src/fixtures
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pollster-viewer/package-lock.json
+      - name: Viewer tests against those fixtures
+        working-directory: pollster-viewer
+        run: |
+          npm ci
+          npm test
+      - uses: actions/upload-artifact@v7
         with:
           name: pollster
           path: pollster-paper/build/libs/*.jar

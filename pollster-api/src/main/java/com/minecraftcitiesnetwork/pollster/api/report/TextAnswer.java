@@ -1,8 +1,14 @@
 package com.minecraftcitiesnetwork.pollster.api.report;
 
-import java.time.Instant;
+import org.jetbrains.annotations.Nullable;
+
 import java.util.UUID;
 
-/** @param player who answered; a report resolves the name only when the survey is not anonymous */
-public record TextAnswer(String text, UUID player, Instant submittedAt) {
+/**
+ * One typed answer. A report lists them in submission order, except an anonymous survey's, which
+ * are mixed.
+ *
+ * @param player who answered; null in an anonymous survey's report
+ */
+public record TextAnswer(String text, @Nullable UUID player) {
 }

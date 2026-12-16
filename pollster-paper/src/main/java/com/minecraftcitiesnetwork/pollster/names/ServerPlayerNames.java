@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Names from the server's own user cache. {@code getOfflinePlayer(UUID)} never asks Mojang, but it
@@ -25,22 +26,31 @@ public final class ServerPlayerNames implements PlayerNames {
         this.io = io;
     }
 
+    /**
+     * One task per player, so the disk reads for players who are not cached overlap rather than
+     * queue. Never fails: a name that cannot be looked up, or an executor that refuses the work,
+     * leaves that name unknown.
+     */
     @Override
     public @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(@NotNull Collection<UUID> ids) {
-        return CompletableFuture.supplyAsync(() -> {
+        Map<UUID, CompletableFuture<Optional<String>>> lookups = new HashMap<>();
+        for (UUID id : ids) {
+            lookups.put(id, lookupAsync(id));
+        }
+        return CompletableFuture.allOf(lookups.values().toArray(CompletableFuture[]::new)).thenApply(done -> {
             Map<UUID, Optional<String>> names = new HashMap<>();
-            for (UUID id : ids) {
-                names.put(id, lookup(id));
-            }
+            lookups.forEach((id, name) -> names.put(id, name.join()));
             return names;
-        }, this.io).exceptionally(error -> {
-            // The contract is never to fail: if the executor refuses the work, every name is unknown.
-            Map<UUID, Optional<String>> unknown = new HashMap<>();
-            for (UUID id : ids) {
-                unknown.put(id, Optional.empty());
-            }
-            return unknown;
         });
+    }
+
+    private CompletableFuture<Optional<String>> lookupAsync(UUID id) {
+        try {
+            return CompletableFuture.supplyAsync(() -> lookup(id), this.io)
+                    .exceptionally(error -> Optional.empty());
+        } catch (RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
     }
 
     private Optional<String> lookup(UUID id) {

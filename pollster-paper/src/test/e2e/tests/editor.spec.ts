@@ -1,6 +1,6 @@
-import { beforeEach, expect, test } from '@plugwright/runner';
+import { beforeEach, expect, test, waitForStable } from '@plugwright/runner';
 import { existsSync } from 'node:fs';
-import { bodyText, click, clickOn, waitForDialog } from './dialogs.js';
+import { bodyText, click, clickOn, currentDialog, waitForDialog } from './dialogs.js';
 import { openHub, readSurveyFile, removeE2eSurveys, surveyFile, surveyId, writeDraft } from './support.js';
 
 beforeEach(async ({ player }) => {
@@ -134,4 +134,30 @@ test('preview runs a draft survey without saving a response', async ({ player, s
 
     const hub = await openHub(player, id, 'Preview survey');
     expect(bodyText(hub)).toContain('Responses: 0');
+});
+
+test('an editor dialog left open stops working once its admin loses pollster.admin', async ({ player, server }) => {
+    const id = surveyId('revoked');
+    await writeDraft(server, id, 'Revoked survey', COLOUR_QUESTION);
+
+    click(player, await openHub(player, id, 'Revoked survey'), 'Delete');
+    const confirm = await waitForDialog(player, 'Delete survey?');
+    // Paper keeps dialog buttons alive for minutes and does not re-check who may press them.
+    await player.deOp();
+    click(player, confirm, 'Confirm');
+
+    await expect(player).toHaveReceivedMessage('You do not have permission to do that.');
+    expect(existsSync(surveyFile(id))).toBe(true);
+});
+
+test('/pollster report is refused to a player without the report permission', async ({ player, server }) => {
+    const id = surveyId('noreport');
+    await writeDraft(server, id, 'No report survey', COLOUR_QUESTION);
+    await player.deOp();
+
+    player.chat(`/pollster report ${id}`);
+
+    // Paper hides a command from a player who may not run it, so it reads as unknown.
+    await expect(player).toHaveReceivedMessage(/Unknown or incomplete command/);
+    await waitForStable(() => currentDialog(player) == null, { duration: 1000 });
 });

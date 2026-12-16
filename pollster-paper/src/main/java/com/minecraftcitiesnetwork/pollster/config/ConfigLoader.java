@@ -48,7 +48,7 @@ public final class ConfigLoader {
 
     /** Loads {@code fileName} (for example {@code settings.yml}) into {@code type}. */
     public <T> T load(String fileName, Class<T> type) throws ConfigurateException {
-        ConfigurationNode root = loadNode(fileName);
+        ConfigurationNode root = loadNode(fileName, true);
         T value = root.get(type);
         if (value == null) {
             throw new ConfigurateException(root, "Could not read " + fileName + " as " + type.getSimpleName());
@@ -59,11 +59,13 @@ public final class ConfigLoader {
     /** Loads {@code messages.yml} into a fresh {@link Messages}. */
     public Messages loadMessages() throws ConfigurateException {
         Messages messages = new Messages();
-        messages.load(loadNode("messages.yml"));
+        // Messages are all text: a blanked message gets its shipped wording back, as before.
+        messages.load(loadNode("messages.yml", false));
         return messages;
     }
 
-    private ConfigurationNode loadNode(String fileName) throws ConfigurateException {
+    /** {@code typed}: keeps values written as "" and repairs values of the wrong type. */
+    private ConfigurationNode loadNode(String fileName, boolean typed) throws ConfigurateException {
         try {
             Files.createDirectories(this.dataFolder.resolve("defaults"));
             String baseName = fileName.endsWith(".yml")
@@ -80,13 +82,62 @@ public final class ConfigLoader {
                     ConfigurationNode defaults = yamlLoader()
                             .source(() -> new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)))
                             .build().load();
-                    root.mergeFrom(defaults);
-                    liveLoader.save(root);
+                    // Saving drops the admin's comments, so a file that needed nothing is left alone.
+                    if (merge(root, defaults, typed)) {
+                        liveLoader.save(root);
+                    }
                 }
             }
             return root;
         } catch (IOException ex) {
             throw new ConfigurateException(ex);
+        }
+    }
+
+    /**
+     * Fills in what the admin left out from the shipped defaults, so new keys appear after an
+     * upgrade. A missing or empty value takes the default; in a {@code typed} file a value written
+     * as "" is kept, because that is how an admin turns a sound off, and a value that cannot be read
+     * as the type of its default (a word where a number, true/false or a section belongs) gets the
+     * default back with a warning, instead of stopping the whole load. Returns whether anything
+     * was filled in or replaced.
+     */
+    private boolean merge(ConfigurationNode live, ConfigurationNode defaults, boolean typed) {
+        if (live.virtual() || live.empty() && !(typed && "".equals(live.raw()))) {
+            live.from(defaults);
+            return true;
+        }
+        if (defaults.isMap()) {
+            if (live.isMap()) {
+                boolean changed = false;
+                for (var entry : defaults.childrenMap().entrySet()) {
+                    changed |= merge(live.node(entry.getKey()), entry.getValue(), typed);
+                }
+                return changed;
+            }
+            if (!typed) {
+                return false;
+            }
+            this.log.warning("Ignoring '" + live.raw() + "' at " + live.path()
+                    + ": a section belongs there. Using the default.");
+            live.from(defaults);
+            return true;
+        }
+        Object expected = defaults.raw();
+        if (!typed || !(expected instanceof Boolean || expected instanceof Number) || readsAs(live, expected.getClass())) {
+            return false;
+        }
+        this.log.warning("Ignoring '" + live.raw() + "' at " + live.path() + ": expected "
+                + (expected instanceof Boolean ? "true or false" : "a number") + ". Using the default.");
+        live.raw(expected);
+        return true;
+    }
+
+    private static boolean readsAs(ConfigurationNode node, Class<?> type) {
+        try {
+            return node.get(type) != null;
+        } catch (SerializationException ex) {
+            return false;
         }
     }
 
@@ -107,6 +158,7 @@ public final class ConfigLoader {
         return YamlConfigurationLoader.builder()
                 .defaultOptions(options -> options.serializers(builder -> builder
                         .register(Component.class, ComponentSerializer.MINI_MESSAGE)
+                        .register(Boolean.class, StrictBoolean.SERIALIZER)
                         .register(Duration.class, new DurationSerializer(this.log))))
                 .nodeStyle(NodeStyle.BLOCK);
     }

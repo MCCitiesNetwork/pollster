@@ -1,5 +1,7 @@
 package com.minecraftcitiesnetwork.pollster.config;
 
+import com.minecraftcitiesnetwork.pollster.api.validation.ValidationProblem.Code;
+
 /**
  * Keys into {@code messages.yml}. Each task appends the keys its screens use, together with
  * their default text, so every constant here must have an entry in the bundled file.
@@ -54,6 +56,7 @@ public final class MessageKeys {
     public static final String SURVEY_REPLACE_TITLE = "survey.replace.title";
     public static final String SURVEY_REPLACE_BODY = "survey.replace.body";
     public static final String SURVEY_ALREADY_RESPONDED = "survey.already-responded";
+    public static final String SURVEY_START_FAILED = "survey.start-failed";
     public static final String SURVEY_SUBMIT_FAILED = "survey.submit-failed";
     public static final String SURVEY_SUBMIT_CANCELLED = "survey.submit-cancelled";
     public static final String SURVEY_CANCELLED = "survey.cancelled";
@@ -91,6 +94,7 @@ public final class MessageKeys {
     public static final String EDITOR_DUPLICATE_KEY = "editor.duplicate-key";
     public static final String EDITOR_UNKNOWN_QUESTION = "editor.unknown-question";
     public static final String EDITOR_SAVE_FAILED = "editor.save-failed";
+    public static final String EDITOR_PLAYER_ONLY = "editor.player-only";
     public static final String EDITOR_RELOAD_OK = "editor.reload-ok";
     public static final String EDITOR_RELOAD_FAILURE = "editor.reload-failure";
     public static final String EDITOR_RELOAD_ERROR = "editor.reload-error";
@@ -109,10 +113,7 @@ public final class MessageKeys {
     public static final String EDITOR_COMMON_BULLET = "editor.common.bullet";
     public static final String EDITOR_COMMON_COULD_NOT_SAVE = "editor.common.could-not-save";
     public static final String EDITOR_COMMON_HAS_PROBLEMS = "editor.common.has-problems";
-    public static final String EDITOR_COMMON_NEEDS_QUESTION = "editor.common.needs-question";
     public static final String EDITOR_COMMON_QUESTION_PROBLEM = "editor.common.question-problem";
-    public static final String EDITOR_COMMON_ID_INVALID = "editor.common.id-invalid";
-    public static final String EDITOR_COMMON_ID_EXISTS = "editor.common.id-exists";
     public static final String EDITOR_COMMON_NEW_ID = "editor.common.new-id";
     public static final String EDITOR_LABEL_ID = "editor.label.id";
     public static final String EDITOR_LABEL_NAME = "editor.label.name";
@@ -144,7 +145,6 @@ public final class MessageKeys {
     public static final String EDITOR_WIZARD_ID_INPUT = "editor.wizard.id-input";
     public static final String EDITOR_WIZARD_ANONYMOUS_INPUT = "editor.wizard.anonymous-input";
     public static final String EDITOR_WIZARD_FEATURED_INPUT = "editor.wizard.featured-input";
-    public static final String EDITOR_WIZARD_NAME_REQUIRED = "editor.wizard.name-required";
     public static final String EDITOR_OPTIONS_TITLE = "editor.options.title";
     public static final String EDITOR_OPTIONS_HINT = "editor.options.hint";
     public static final String EDITOR_OPTIONS_ADD = "editor.options.add";
@@ -154,8 +154,6 @@ public final class MessageKeys {
     public static final String EDITOR_OPTIONS_KEY_INPUT = "editor.options.key-input";
     public static final String EDITOR_OPTIONS_LABEL_INPUT = "editor.options.label-input";
     public static final String EDITOR_OPTIONS_LABEL_REQUIRED = "editor.options.label-required";
-    public static final String EDITOR_OPTIONS_KEY_INVALID = "editor.options.key-invalid";
-    public static final String EDITOR_OPTIONS_KEY_TAKEN = "editor.options.key-taken";
     public static final String EDITOR_OPTIONS_BULK_TITLE = "editor.options.bulk-title";
     public static final String EDITOR_OPTIONS_BULK_HINT = "editor.options.bulk-hint";
     public static final String EDITOR_OPTIONS_BULK_SUBMIT = "editor.options.bulk-submit";
@@ -177,7 +175,6 @@ public final class MessageKeys {
     public static final String EDITOR_QUESTION_DELETE_BODY = "editor.question.delete-body";
     public static final String EDITOR_QUESTION_SELECTION_RANGE = "editor.question.selection-range";
     public static final String EDITOR_QUESTION_OPTIONS_NOT_APPLICABLE = "editor.question.options-not-applicable";
-    public static final String EDITOR_QUESTION_CONDITION_ERROR = "editor.question.condition-error";
     public static final String EDITOR_HUB_TITLE = "editor.hub.title";
     public static final String EDITOR_HUB_LOCKED_WARNING = "editor.hub.locked-warning";
     public static final String EDITOR_HUB_PREVIEW = "editor.hub.preview";
@@ -188,7 +185,6 @@ public final class MessageKeys {
     public static final String EDITOR_HUB_DUPLICATE = "editor.hub.duplicate";
     public static final String EDITOR_HUB_DELETE = "editor.hub.delete";
     public static final String EDITOR_HUB_EDIT_TITLE = "editor.hub.edit-title";
-    public static final String EDITOR_HUB_FIELD_EMPTY = "editor.hub.field-empty";
     public static final String EDITOR_HUB_OPEN_TITLE = "editor.hub.open-title";
     public static final String EDITOR_HUB_DUPLICATE_TITLE = "editor.hub.duplicate-title";
     public static final String EDITOR_HUB_DUPLICATE_HINT = "editor.hub.duplicate-hint";
@@ -211,6 +207,7 @@ public final class MessageKeys {
     public static final String EDITOR_REWARDS_TYPE_BROADCAST = "editor.rewards.type-broadcast";
     public static final String EDITOR_REWARDS_VALUE_INPUT = "editor.rewards.value-input";
     public static final String EDITOR_REWARDS_VALUE_REQUIRED = "editor.rewards.value-required";
+    public static final String EDITOR_REWARDS_UNKNOWN_TYPE = "editor.rewards.unknown-type";
 
     // In-game report screens.
     public static final String REPORT_SCREEN_LOADING_TITLE = "report.screen.loading-title";
@@ -232,6 +229,11 @@ public final class MessageKeys {
     public static final String REPORT_ANSWERS_NONE = "report.answers.none";
     public static final String REPORT_ANSWERS_PREVIOUS = "report.answers.previous";
     public static final String REPORT_ANSWERS_BY = "report.answers.by";
+
+    /** The message for a survey problem of {@code code}, such as {@code editor.problem.option-key-duplicate}. */
+    public static String problem(Code code) {
+        return "editor.problem." + code.key();
+    }
 
     private MessageKeys() {
     }

@@ -22,7 +22,7 @@ public class UuidBinaryTypeHandler extends BaseTypeHandler<UUID> {
                 .array();
     }
 
-    static UUID fromBytes(byte[] bytes) {
+    private static UUID fromBytes(byte[] bytes) {
         ByteBuffer buffer = ByteBuffer.wrap(bytes);
         return new UUID(buffer.getLong(), buffer.getLong());
     }

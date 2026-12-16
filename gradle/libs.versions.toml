@@ -1,0 +1,28 @@
+# Every dependency and plugin version, in one place: a module names what it uses, never a version.
+
+[versions]
+paper = "26.3.build.277-stable"
+mockito = "5.25.0"
+testcontainers = "2.0.5"
+minecraftcitiesnetwork = "1.0.0-SNAPSHOT"
+
+[libraries]
+paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper" }
+plugin-infrastructure = { module = "com.minecraftcitiesnetwork:plugin-infrastructure", version.ref = "minecraftcitiesnetwork" }
+namebook-api = { module = "com.minecraftcitiesnetwork:namebook-api", version.ref = "minecraftcitiesnetwork" }
+mybatis = { module = "org.mybatis:mybatis", version = "3.6.0" }
+mariadb-client = { module = "org.mariadb.jdbc:mariadb-java-client", version = "4.0.0" }
+cloud-paper = { module = "org.incendo:cloud-paper", version = "2.0.1" }
+configurate-yaml = { module = "org.spongepowered:configurate-yaml", version = "4.2.0" }
+jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version = "2.23.1" }
+jetbrains-annotations = { module = "org.jetbrains:annotations", version = "26.1.0" }
+junit-bom = { module = "org.junit:junit-bom", version = "6.1.3" }
+mockito-core = { module = "org.mockito:mockito-core", version.ref = "mockito" }
+mockito-junit-jupiter = { module = "org.mockito:mockito-junit-jupiter", version.ref = "mockito" }
+testcontainers-mariadb = { module = "org.testcontainers:testcontainers-mariadb", version.ref = "testcontainers" }
+testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter", version.ref = "testcontainers" }
+
+[plugins]
+run-paper = { id = "xyz.jpenilla.run-paper", version = "3.1.0" }
+shadow = { id = "com.gradleup.shadow", version = "9.6.1" }
+plugwright = { id = "com.minecraftcitiesnetwork.plugwright", version = "3.1.0-SNAPSHOT" }

@@ -19,7 +19,7 @@ featured:
 # Reminders for players who started a survey and then stopped answering.
 reminders:
   enabled: true
-  # How long a player can sit idle in a survey before the first reminder.
+  # How long a player can sit idle in a survey before the first reminder (more than 0s).
   idle: 60s
   # How long between further reminders. Use 0s to remind only once.
   repeat: 300s
@@ -54,8 +54,8 @@ sounds:
 
 # Publishing a survey report so it can be shared as a link.
 publishing:
-  # Service that stores the uploaded report data (a bytebin-compatible server).
-  paste-url: https://bytebin.lucko.me
+  # Service that stores the uploaded report data (pastes.dev, or any bytebin-compatible server).
+  paste-url: https://api.pastes.dev
   # Web page that turns an uploaded report into a readable page.
   viewer-url: https://mccitiesnetwork.github.io/pollster
   # How long to wait for the paste service before giving up and telling the sender why.

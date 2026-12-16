@@ -13,13 +13,14 @@ import com.minecraftcitiesnetwork.pollster.names.NamebookPlayerNames;
 import com.minecraftcitiesnetwork.pollster.names.PlayerNames;
 import com.minecraftcitiesnetwork.pollster.names.ServerPlayerNames;
 import com.minecraftcitiesnetwork.pollster.rewards.RewardRunner;
+import com.minecraftcitiesnetwork.pollster.session.SessionRegistry;
 import com.minecraftcitiesnetwork.pollster.store.LoadReport;
 import com.minecraftcitiesnetwork.pollster.store.SurveyStore;
 import java.time.Clock;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicReference;
@@ -47,8 +48,6 @@ public final class Pollster extends JavaPlugin {
     private @Nullable PollsterDatabase database;
     private @Nullable SurveyStore store;
     private @Nullable DefaultSurveyService service;
-    private @Nullable RewardRunner rewards;
-    private @Nullable PollsterApi api;
     private @Nullable PluginComponents components;
     private @Nullable BukkitTask reminderTask;
 
@@ -64,13 +63,11 @@ public final class Pollster extends JavaPlugin {
             this.settings.set(loader.load("settings.yml", Settings.class));
             this.messages.set(loader.loadMessages());
         } catch (Exception ex) {
-            getLogger().severe("Could not read Pollster's configuration, disabling: " + ex.getMessage());
-            getServer().getPluginManager().disablePlugin(this);
+            failEnable("Could not read Pollster's configuration, disabling: " + Failures.describe(ex), ex);
             return;
         }
         if (databaseConfig.isBlank()) {
-            getLogger().severe("database.yml has no url. Fill in the database connection, then restart. Disabling.");
-            getServer().getPluginManager().disablePlugin(this);
+            failEnable("database.yml has no url. Fill in the database connection, then restart. Disabling.", null);
             return;
         }
 
@@ -86,34 +83,38 @@ public final class Pollster extends JavaPlugin {
                 Executors.newVirtualThreadPerTaskExecutor());
 
         // Opening runs the migrations; blocking here keeps the plugin from enabling without a schema.
+        // The survey files load meanwhile: the two share nothing, so startup waits only for the slower.
+        Future<PollsterDatabase> opening = this.executorState.database()
+                .submit(() -> PollsterDatabase.open(databaseConfig.toSettings(), getLogger()));
+        this.store = new SurveyStore(getDataFolder().toPath().resolve("surveys"), getLogger());
+        LoadReport report = this.store.loadAll();
         try {
-            this.database = this.executorState.database()
-                    .submit(() -> PollsterDatabase.open(databaseConfig.toSettings(), getLogger())).get();
+            this.database = opening.get();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             failEnable("Interrupted while opening the database.", ex);
             return;
         } catch (ExecutionException ex) {
-            failEnable("Could not open the database: " + ex.getCause().getMessage(), ex.getCause());
+            failEnable("Could not open the database: " + Failures.describe(ex.getCause()), ex.getCause());
             return;
         }
         PollsterBackend backend = new MariaPollsterBackend(this.database);
-
-        this.store = new SurveyStore(getDataFolder().toPath().resolve("surveys"), getLogger());
-        LoadReport report = this.store.loadAll();
         getLogger().info("Loaded " + report.loaded() + " surveys");
 
         PlayerNames names = choosePlayerNames();
-        this.service = new DefaultSurveyService(this.store, backend, names, this.executorState, getLogger());
+        Clock clock = Clock.systemUTC();
+        SessionRegistry sessions = new SessionRegistry(clock);
+        this.service = new DefaultSurveyService(this.store, backend, names, this.executorState,
+                sessions::endAllFor, getLogger());
         // Blocking variant: the main thread cannot wait on a future that needs the main thread.
         this.service.refreshLocksBlocking();
-        this.rewards = new RewardRunner(getServer(), getLogger());
-        this.api = new PollsterApiImpl(this.service);
-        getServer().getServicesManager().register(PollsterApi.class, this.api, this, ServicePriority.Normal);
+        RewardRunner rewards = new RewardRunner(getServer(), getLogger());
+        getServer().getServicesManager().register(PollsterApi.class, new PollsterApiImpl(this.service), this,
+                ServicePriority.Normal);
 
         this.components = new PluginComponents(this, getServer(), getLogger(), this.service, this.store,
-                this.rewards, this.settings::get, this.messages::get, this.executorState,
-                getDataFolder().toPath(), this::reload, Clock.systemUTC());
+                sessions, rewards, this.settings::get, this.messages::get, this.executorState,
+                getDataFolder().toPath(), this::reload, clock);
         getServer().getPluginManager().registerEvents(this.components.joinListener(), this);
         this.reminderTask = getServer().getScheduler().runTaskTimer(this, this.components.reminderTask(),
                 REMINDER_PERIOD_TICKS, REMINDER_PERIOD_TICKS);
@@ -126,9 +127,12 @@ public final class Pollster extends JavaPlugin {
         getLogger().info("Pollster enabled");
     }
 
-    private void failEnable(String message, Throwable cause) {
+    /** Logs why enabling stopped (with the cause's stack at FINE, when there is one) and disables the plugin. */
+    private void failEnable(String message, @Nullable Throwable cause) {
         getLogger().severe(message);
-        getLogger().log(Level.FINE, "Enable failure detail", cause);
+        if (cause != null) {
+            getLogger().log(Level.FINE, "Enable failure detail", cause);
+        }
         getServer().getPluginManager().disablePlugin(this);
     }
 
@@ -173,15 +177,16 @@ public final class Pollster extends JavaPlugin {
         }
         // Captured on the calling (main) thread, before the store or the locks change.
         Set<String> takeableBefore = wired.takeableSurveys();
-        return exec.onMainThread(CompletableFuture.supplyAsync(() -> {
+        return exec.onDatabase(() -> {
                     try {
                         Settings newSettings = loader.load("settings.yml", Settings.class);
                         Messages newMessages = loader.loadMessages();
                         return new Loaded(newSettings, newMessages, surveyStore.loadAll());
                     } catch (Exception ex) {
-                        throw new IllegalStateException("Reload failed: " + ex.getMessage(), ex);
+                        // The reply already says "Reload failed:"; the reason is all this adds.
+                        throw new IllegalStateException(Failures.describe(ex), ex);
                     }
-                }, exec.database()))
+                })
                 .thenApply(loaded -> {
                     this.settings.set(loaded.settings());
                     this.messages.set(loaded.messages());
@@ -193,30 +198,10 @@ public final class Pollster extends JavaPlugin {
                     // could be verified, so every session that might be affected is ended.
                     wired.endSessionsLostOnReload(takeableBefore, error == null);
                     if (error != null) {
-                        throw error instanceof CompletionException wrapped ? wrapped : new CompletionException(error);
+                        throw Failures.passedOn(error);
                     }
                     return report;
                 }));
-    }
-
-    public @NotNull AtomicReference<Settings> settings() {
-        return this.settings;
-    }
-
-    public @NotNull AtomicReference<Messages> messages() {
-        return this.messages;
-    }
-
-    public @Nullable ExecutorState executorState() {
-        return this.executorState;
-    }
-
-    public @Nullable SurveyService surveyService() {
-        return this.service;
-    }
-
-    public @Nullable RewardRunner rewards() {
-        return this.rewards;
     }
 
     /** Namebook when it is installed, otherwise the server's own user cache. */

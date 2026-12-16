@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.pollster.config;
 
+import com.minecraftcitiesnetwork.pollster.publish.PasteClient;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
 import org.spongepowered.configurate.objectmapping.meta.Setting;
 
@@ -52,7 +53,8 @@ public record Settings(
             Duration repeat
     ) {
         public Reminders {
-            idle = idle == null || idle.isNegative() ? Duration.ofSeconds(60) : idle;
+            // A zero idle would remind a player who is still clicking through the survey.
+            idle = idle == null || !idle.isPositive() ? Duration.ofSeconds(60) : idle;
             repeat = repeat == null || repeat.isNegative() ? Duration.ofSeconds(300) : repeat;
         }
     }
@@ -81,11 +83,11 @@ public record Settings(
             Duration timeout
     ) {
         public Publishing {
-            pasteUrl = pasteUrl == null || pasteUrl.isBlank() ? "https://bytebin.lucko.me" : pasteUrl;
+            pasteUrl = pasteUrl == null || pasteUrl.isBlank() ? PasteClient.DEFAULT_PASTE_URL : pasteUrl;
             viewerUrl = viewerUrl == null || viewerUrl.isBlank()
                     ? "https://mccitiesnetwork.github.io/pollster" : viewerUrl;
             // A zero timeout would fail every upload instantly.
-            timeout = timeout == null || timeout.isZero() || timeout.isNegative()
+            timeout = timeout == null || !timeout.isPositive()
                     ? Duration.ofSeconds(10) : timeout;
         }
     }

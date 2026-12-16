@@ -4,7 +4,6 @@ import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.config.MessageKeys;
 import com.minecraftcitiesnetwork.pollster.ui.Button;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
-import com.minecraftcitiesnetwork.pollster.ui.ScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.StaffText;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -12,6 +11,7 @@ import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** Every survey the player may take, with their state next to each name. */
@@ -39,17 +39,17 @@ public final class SurveyListScreen {
                     ? ui.messages().messageFor(MessageKeys.SURVEY_LIST_IN_PROGRESS)
                     : ui.messages().messageFor(MessageKeys.SURVEY_LIST_NEW);
             builder.button(Button.of(StaffText.render(survey.name()).colorIfAbsent(NamedTextColor.WHITE).append(state), ctx -> {
-                if (!PlayerScreens.available(ui, survey.id(), false)) {
-                    ui.sounds().error(ctx.player());
-                    ctx.open(PlayerScreens.unavailable(ui));
+                Optional<SurveyDefinition> fresh = PlayerScreens.available(ui, ctx.player(), survey.id(), false);
+                if (fresh.isEmpty()) {
+                    PlayerScreens.refuse(ui, ctx);
                     return;
                 }
                 ui.sounds().open(ctx.player());
                 // Show the current definition, not the one captured when the list was built.
-                ctx.open(IntroScreen.create(ui, ui.service().survey(survey.id()).orElse(survey), false));
+                ctx.open(IntroScreen.create(ui, fresh.get(), false));
             }));
         }
-        builder.button(Button.of(ui.style().secondary(PlayerScreens.word(ui, MessageKeys.SURVEY_BUTTON_CLOSE)), ScreenContext::close));
+        builder.button(PlayerScreens.close(ui));
         return builder.build();
     }
 }

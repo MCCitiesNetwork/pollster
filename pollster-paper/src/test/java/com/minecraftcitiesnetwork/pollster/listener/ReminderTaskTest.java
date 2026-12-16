@@ -6,17 +6,17 @@ import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
-import com.minecraftcitiesnetwork.pollster.config.ConfigLoader;
+import com.minecraftcitiesnetwork.pollster.config.BundledMessages;
 import com.minecraftcitiesnetwork.pollster.config.Messages;
 import com.minecraftcitiesnetwork.pollster.config.Settings;
 import com.minecraftcitiesnetwork.pollster.session.SessionRegistry;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,7 +37,7 @@ class ReminderTaskTest {
 
     private final AtomicReference<Instant> now = new AtomicReference<>(T0);
     private final Clock clock = new Clock() {
-        @Override public java.time.ZoneId getZone() { return ZoneId.of("UTC"); }
+        @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
         @Override public Clock withZone(ZoneId zone) { return this; }
         @Override public Instant instant() { return ReminderTaskTest.this.now.get(); }
     };
@@ -56,8 +55,7 @@ class ReminderTaskTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        Messages messages = new ConfigLoader(Files.createTempDirectory("pollster-test"),
-                ConfigLoader.class.getClassLoader(), Logger.getLogger("test")).loadMessages();
+        Messages messages = BundledMessages.load();
         this.task = new ReminderTask(this.sessions, this.clock, () -> this.settings,
                 uuid -> this.online ? Optional.of(this.player) : Optional.empty(),
                 (p, message) -> this.sent.add(message), () -> messages);
@@ -82,7 +80,7 @@ class ReminderTaskTest {
     void reminder_sendsAfterIdle() {
         at(60);
         assertEquals(1, this.sent.size());
-        assertTrue(net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+        assertTrue(PlainTextComponentSerializer.plainText()
                 .serialize(this.sent.get(0)).contains("unfinished survey"));
     }
 

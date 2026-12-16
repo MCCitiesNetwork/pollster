@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.pollster.command;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.pollster.Permissions;
 import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.config.MessageKeys;
@@ -8,7 +9,7 @@ import com.minecraftcitiesnetwork.pollster.config.Messages;
 import com.minecraftcitiesnetwork.pollster.publish.ReportPublisher;
 import com.minecraftcitiesnetwork.pollster.ui.admin.ReportScreen;
 import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
+import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
 import org.incendo.cloud.component.CommandComponent;
 import org.incendo.cloud.context.CommandContext;
@@ -27,8 +28,6 @@ import java.util.function.Supplier;
  */
 public final class ReportCommands {
 
-    public static final String PERMISSION = "pollster.admin.report";
-
     private final SurveyService service;
     private final ReportPublisher publisher;
     private final ReportScreen.Opener opener;
@@ -44,18 +43,13 @@ public final class ReportCommands {
 
     public void register(@NotNull CommandManager<Source> manager) {
         // Dialogs need a player; publish and export only send chat, so the console may run them.
-        manager.command(command(manager, "report", (sender, id) -> {
-            if (sender instanceof Player player) {
-                this.opener.open(player, id);
-            } else {
-                sender.sendMessage(this.messages.get().messageFor(MessageKeys.REPORT_PLAYER_ONLY));
-            }
-        }));
+        manager.command(command(manager, "report", (sender, id) -> PlayerOnly.run(sender, this.messages.get(),
+                MessageKeys.REPORT_PLAYER_ONLY, player -> this.opener.open(player, id))));
         manager.command(command(manager, "publish", this.publisher::publish));
         manager.command(command(manager, "export", this.publisher::export));
     }
 
-    private org.incendo.cloud.Command<Source> command(CommandManager<Source> manager, String literal,
+    private Command<Source> command(CommandManager<Source> manager, String literal,
                                                       BiConsumer<CommandSender, String> action) {
         CommandComponent.Builder<Source, String> id = CommandComponent
                 .<Source, String>builder("id", StringParser.stringParser())
@@ -63,7 +57,7 @@ public final class ReportCommands {
         return manager.commandBuilder("pollster")
                 .literal(literal)
                 .required(id)
-                .permission(PERMISSION)
+                .permission(Permissions.ADMIN_REPORT)
                 .handler((CommandContext<Source> context) -> {
                     CommandSender sender = context.sender().source();
                     String surveyId = context.get("id");

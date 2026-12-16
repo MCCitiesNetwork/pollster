@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.pollster.publish;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -10,19 +11,16 @@ import com.minecraftcitiesnetwork.pollster.api.report.OptionResult;
 import com.minecraftcitiesnetwork.pollster.api.report.QuestionReport;
 import com.minecraftcitiesnetwork.pollster.api.report.SurveyReport;
 import com.minecraftcitiesnetwork.pollster.api.report.TextAnswer;
-import net.kyori.adventure.text.minimessage.MiniMessage;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import com.minecraftcitiesnetwork.pollster.ui.StaffText;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
-import java.util.random.RandomGenerator;
 
 /** Turns a {@link SurveyReport} into the snapshot JSON that the web viewer reads ({@code format: 1}). */
 public final class SnapshotBuilder {
@@ -32,12 +30,10 @@ public final class SnapshotBuilder {
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
     private final Clock clock;
-    private final RandomGenerator random;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public SnapshotBuilder(@NotNull Clock clock, @NotNull RandomGenerator random) {
+    public SnapshotBuilder(@NotNull Clock clock) {
         this.clock = clock;
-        this.random = random;
     }
 
     public @NotNull ObjectNode build(@NotNull SurveyReport report, @Nullable Instant openedAt,
@@ -48,11 +44,11 @@ public final class SnapshotBuilder {
 
         ObjectNode survey = root.putObject("survey");
         survey.put("id", report.survey().id());
-        survey.put("name", plain(report.survey().name()));
-        survey.put("description", plain(report.survey().description()));
+        survey.put("name", StaffText.plain(report.survey().name()));
+        survey.put("description", StaffText.plain(report.survey().description()));
         survey.put("anonymous", report.survey().anonymous());
-        putInstant(survey, "openedAt", openedAt);
-        putInstant(survey, "closedAt", closedAt);
+        survey.put("openedAt", Objects.toString(openedAt, null));
+        survey.put("closedAt", Objects.toString(closedAt, null));
 
         ObjectNode totals = root.putObject("totals");
         totals.put("participants", report.participants());
@@ -70,7 +66,7 @@ public final class SnapshotBuilder {
     public byte[] toBytes(@NotNull ObjectNode snapshot) {
         try {
             return this.mapper.writeValueAsBytes(snapshot);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+        } catch (JsonProcessingException e) {
             // An ObjectNode of plain values always serialises; anything else is a programming error.
             throw new IllegalStateException("Snapshot could not be serialised", e);
         }
@@ -81,7 +77,7 @@ public final class SnapshotBuilder {
         ObjectNode node = NODES.objectNode();
         node.put("key", question.key());
         node.put("type", question.type().name());
-        node.put("text", plain(question.text()));
+        node.put("text", StaffText.plain(question.text()));
         node.put("shownTo", report.shownTo());
         node.put("skipped", report.skipped());
         if (question.type() == QuestionType.TEXT) {
@@ -93,7 +89,7 @@ public final class SnapshotBuilder {
         for (OptionResult option : report.options()) {
             ObjectNode optionNode = options.addObject();
             optionNode.put("key", option.key());
-            optionNode.put("label", plain(option.label()));
+            optionNode.put("label", StaffText.plain(option.label()));
             optionNode.put("votes", option.votes());
         }
         if (question.type() == QuestionType.MULTIPLE) {
@@ -106,36 +102,14 @@ public final class SnapshotBuilder {
     }
 
     private ArrayNode answers(List<TextAnswer> texts, SurveyReport report) {
-        boolean anonymous = report.survey().anonymous();
-        List<TextAnswer> ordered = new ArrayList<>(texts);
-        if (anonymous) {
-            // Submission order would let a reader match answers to the order players were seen online.
-            Collections.shuffle(ordered, this.random);
-        }
+        // An anonymous report comes already mixed and without authors (see SurveyService.report).
         ArrayNode answers = NODES.arrayNode();
-        for (TextAnswer answer : ordered) {
+        for (TextAnswer answer : texts) {
             ObjectNode node = answers.addObject();
             node.put("text", answer.text());
-            String name = anonymous ? null : report.playerNames().get(answer.player());
-            if (name == null) {
-                node.putNull("player");
-            } else {
-                node.put("player", name);
-            }
+            // put stores a JSON null for a null author.
+            node.put("player", report.authorOf(answer));
         }
         return answers;
-    }
-
-    private static void putInstant(ObjectNode node, String field, @Nullable Instant value) {
-        if (value == null) {
-            node.putNull(field);
-        } else {
-            node.put(field, value.toString());
-        }
-    }
-
-    /** Admin-written text is MiniMessage; the web page shows it without markup. */
-    static String plain(String miniMessage) {
-        return PlainTextComponentSerializer.plainText().serialize(MiniMessage.miniMessage().deserialize(miniMessage));
     }
 }

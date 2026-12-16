@@ -32,13 +32,16 @@ public final class PlayerFlow {
     /** {@code /surveys}: the list of surveys this player can see. */
     public void openList(@NotNull Player player) {
         UUID id = player.getUniqueId();
-        this.show.accept(player, Screens.loading(this.ui.style().title(PlayerScreens.word(this.ui, MessageKeys.SURVEY_LIST_TITLE))));
         List<SurveyDefinition> visible = this.ui.service().visibleTo(player);
+        if (visible.isEmpty()) {
+            // Nothing to mark as completed or in progress, so no query and no loading screen.
+            this.show.accept(player, SurveyListScreen.create(this.ui, player, visible, Set.of(), Set.of()));
+            return;
+        }
+        this.show.accept(player, Screens.loading(this.ui.style(), PlayerScreens.word(this.ui, MessageKeys.SURVEY_LIST_TITLE)));
         this.ui.service().completed(id).whenComplete((completed, failure) -> {
             if (failure != null || completed == null) {
-                this.show.accept(player, Screens.error(this.ui.style(),
-                        this.ui.messages().messageFor(MessageKeys.SURVEY_LIST_LOAD_FAILED), List.of(),
-                        ctx -> ctx.close()));
+                this.show.accept(player, PlayerScreens.closingError(this.ui, MessageKeys.SURVEY_LIST_LOAD_FAILED));
                 return;
             }
             Set<String> inProgress = this.ui.sessions().get(id).filter(s -> !s.preview())
@@ -70,7 +73,7 @@ public final class PlayerFlow {
             return false;
         }
         PlayerSession current = session.get();
-        if (!PlayerScreens.available(this.ui, current.flow().survey().id(), current.preview())) {
+        if (PlayerScreens.available(this.ui, player, current.flow().survey().id(), current.preview()).isEmpty()) {
             this.ui.sessions().end(player.getUniqueId());
             this.show.accept(player, PlayerScreens.unavailable(this.ui));
             return false;

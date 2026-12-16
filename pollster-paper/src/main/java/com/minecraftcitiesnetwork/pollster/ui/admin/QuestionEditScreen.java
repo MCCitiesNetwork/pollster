@@ -7,13 +7,14 @@ import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyIds;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
+import com.minecraftcitiesnetwork.pollster.api.text.CodePoints;
+import com.minecraftcitiesnetwork.pollster.api.validation.ValidationProblem.Code;
 import com.minecraftcitiesnetwork.pollster.ui.Button;
 import com.minecraftcitiesnetwork.pollster.ui.Input;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
 import com.minecraftcitiesnetwork.pollster.ui.ScreenContext;
+import com.minecraftcitiesnetwork.pollster.ui.Screens;
 import com.minecraftcitiesnetwork.pollster.ui.StaffText;
-import com.minecraftcitiesnetwork.pollster.ui.common.ConfirmScreen;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.jetbrains.annotations.NotNull;
@@ -56,13 +57,11 @@ public final class QuestionEditScreen {
     public static @NotNull Screen create(@NotNull AdminUi ui, @NotNull SurveyDefinition s,
                                          @Nullable String originalKey, @NotNull Question q,
                                          @Nullable Component error) {
-        if (s.status() != SurveyStatus.DRAFT) {
+        if (!s.status().contentEditable()) {
             return readOnly(ui, s, q);
         }
-        Screen.Builder b = Screen.builder(ui.style().title(t(ui, EDITOR_QUESTION_TITLE, v("key", AdminSupport.truncate(q.key(), 30)))));
-        if (error != null) {
-            b.body(error);
-        }
+        Screen.Builder b = titled(ui, q);
+        b.bodyIfPresent(error);
         b.input(new Input.TextInput("key", Component.text(t(ui, EDITOR_QUESTION_KEY_INPUT)), q.key(), KEY_MAX, false));
         b.input(new Input.TextInput("text", Component.text(t(ui, EDITOR_QUESTION_TEXT_INPUT)), q.text(), TEXT_MAX, false));
         b.input(new Input.ChoiceInput("type", Component.text(t(ui, EDITOR_LABEL_TYPE)), typeOptions(), q.type().name()));
@@ -77,7 +76,7 @@ public final class QuestionEditScreen {
         b.input(new Input.TextInput("condition", Component.text(t(ui, EDITOR_QUESTION_CONDITION_INPUT)),
                 q.showIf() == null ? "" : q.showIf(), CONDITION_MAX, false));
 
-        if (q.type() == QuestionType.SINGLE || q.type() == QuestionType.MULTIPLE) {
+        if (q.type().takesOptions()) {
             b.button(Button.of(AdminSupport.valued(ui, t(ui, EDITOR_LABEL_OPTIONS), "(" + count + ")"),
                     ctx -> openOptions(ui, ctx, s, originalKey, q)));
         }
@@ -85,34 +84,33 @@ public final class QuestionEditScreen {
         if (originalKey != null) {
             b.button(Button.of(ui.style().edit(t(ui, EDITOR_QUESTION_MOVE_UP)), ctx -> move(ui, ctx, s, originalKey, -1)));
             b.button(Button.of(ui.style().edit(t(ui, EDITOR_QUESTION_MOVE_DOWN)), ctx -> move(ui, ctx, s, originalKey, 1)));
-            b.button(Button.of(ui.style().danger(t(ui, EDITOR_QUESTION_DELETE)), ctx -> ctx.open(ConfirmScreen.create(
-                    ui.style(), t(ui, EDITOR_QUESTION_DELETE_TITLE),
+            b.button(Button.of(ui.style().danger(t(ui, EDITOR_QUESTION_DELETE)), ctx -> ctx.open(Screens.confirm(ui.style(),
+                    t(ui, EDITOR_QUESTION_DELETE_TITLE),
                     Component.text(t(ui, EDITOR_QUESTION_DELETE_BODY, v("key", originalKey)), NamedTextColor.GRAY),
                     c -> delete(ui, c, s, originalKey, q), c -> c.open(create(ui, s, originalKey, q, null))))));
         }
-        b.button(Button.of(ui.style().secondary(t(ui, EDITOR_COMMON_BACK)), ctx -> ctx.open(QuestionListScreen.create(ui, s))));
+        b.button(Button.of(ui.style().back(), ctx -> ctx.open(QuestionListScreen.create(ui, s))));
         return b.columns(2).build();
     }
 
     private static Screen readOnly(AdminUi ui, SurveyDefinition s, Question q) {
-        Screen.Builder b = Screen.builder(ui.style().title(t(ui, EDITOR_QUESTION_TITLE, v("key", AdminSupport.truncate(q.key(), 30)))));
+        Screen.Builder b = titled(ui, q);
         b.body(Component.text(t(ui, EDITOR_QUESTIONS_LOCKED_NOTE), NamedTextColor.GRAY));
         b.body(ui.style().label(t(ui, EDITOR_LABEL_KEY), Component.text(q.key())));
         b.body(ui.style().label(t(ui, EDITOR_LABEL_TEXT), StaffText.render(q.text())));
         b.body(ui.style().label(t(ui, EDITOR_LABEL_TYPE), Component.text(q.type().name())));
         b.body(ui.style().label(t(ui, EDITOR_LABEL_REQUIRED),
-                Component.text(t(ui, q.required() ? EDITOR_COMMON_ANSWER_YES : EDITOR_COMMON_ANSWER_NO))));
+                Component.text(AdminSupport.yesNo(ui, q.required()))));
         if (q.type() == QuestionType.MULTIPLE) {
             b.body(ui.style().label(t(ui, EDITOR_LABEL_SELECTIONS),
                     Component.text(t(ui, EDITOR_QUESTION_SELECTION_RANGE, v("min", q.min()), v("max", q.effectiveMax())))));
         }
         for (Option option : q.options()) {
-            b.body(Component.text(t(ui, EDITOR_COMMON_BULLET, v("key", option.key()), v("label", option.label())),
-                    NamedTextColor.GRAY));
+            b.body(AdminSupport.optionBullet(ui, option));
         }
         b.body(ui.style().label(t(ui, EDITOR_LABEL_CONDITION),
                 Component.text(q.showIf() == null ? t(ui, EDITOR_COMMON_NONE) : q.showIf())));
-        b.button(Button.of(ui.style().secondary(t(ui, EDITOR_COMMON_BACK)), ctx -> ctx.open(QuestionListScreen.create(ui, s))));
+        b.button(Button.of(ui.style().back(), ctx -> ctx.open(QuestionListScreen.create(ui, s))));
         return b.build();
     }
 
@@ -131,41 +129,37 @@ public final class QuestionEditScreen {
         QuestionType type = base.type();
         String typeName = ctx.text("type");
         if (typeName != null) {
-            try {
-                type = QuestionType.valueOf(typeName);
-            } catch (IllegalArgumentException ignored) {
-                // Keep the current type: the client sent something this dialog never offered.
-            }
+            // Only a type typeOptions() offered gets here: DialogRenderer drops any other.
+            type = QuestionType.valueOf(typeName);
         }
         Boolean required = ctx.bool("required");
         String condition = ctx.text("condition");
-        String showIf = condition == null ? base.showIf() : (condition.isBlank() ? null : condition.strip());
+        String showIf = condition == null ? base.showIf() : (CodePoints.isBlank(condition) ? null : CodePoints.strip(condition));
 
-        boolean choice = type == QuestionType.SINGLE || type == QuestionType.MULTIPLE;
-        List<Option> options = choice ? base.options() : List.of();
+        List<Option> options = type.takesOptions() ? base.options() : List.of();
         int min = 0;
         int max = 0;
         if (type == QuestionType.MULTIPLE) {
-            min = ctx.number("min") != null ? Math.round(ctx.number("min")) : base.min();
-            max = ctx.number("max") != null ? Math.round(ctx.number("max")) : base.max();
-            max = Math.min(max, options.size());
+            Float submittedMin = ctx.number("min");
+            Float submittedMax = ctx.number("max");
+            min = submittedMin != null ? Math.round(submittedMin) : base.min();
+            max = submittedMax != null ? Math.round(submittedMax) : base.max();
         }
         return new Question(key, type, text, options, required == null ? base.required() : required,
                 min, max, showIf);
     }
 
     private static String strip(@Nullable String value, String fallback) {
-        return value == null ? fallback : value.strip();
+        return value == null ? fallback : CodePoints.strip(value);
     }
 
     private static void openOptions(AdminUi ui, ScreenContext ctx, SurveyDefinition s, @Nullable String originalKey,
                                     Question base) {
         Question pending = readForm(ctx, base);
-        if (pending.type() == QuestionType.SINGLE || pending.type() == QuestionType.MULTIPLE) {
+        if (pending.type().takesOptions()) {
             ctx.open(OptionListScreen.create(ui, s, originalKey, pending, null));
         } else {
-            ctx.open(create(ui, s, originalKey, pending, ui.style().error(
-                    t(ui, EDITOR_QUESTION_OPTIONS_NOT_APPLICABLE))));
+            ctx.open(create(ui, s, originalKey, pending, ui.style().error(t(ui, EDITOR_QUESTION_OPTIONS_NOT_APPLICABLE))));
         }
     }
 
@@ -178,12 +172,12 @@ public final class QuestionEditScreen {
                 ConditionParser.parse(q.showIf());
             } catch (ConditionParseException e) {
                 // The exception text carries the column, which is what lets the admin find the typo.
-                back.accept(ui.style().error(t(ui, EDITOR_QUESTION_CONDITION_ERROR, v("reason", e.getMessage()))));
+                back.accept(AdminSupport.problemError(ui, Code.SHOW_IF_INVALID,
+                        Map.of("reason", String.valueOf(e.getMessage()))));
                 return;
             }
         }
-        boolean choice = q.type() == QuestionType.SINGLE || q.type() == QuestionType.MULTIPLE;
-        if (choice && q.options().isEmpty()) {
+        if (q.type().takesOptions() && q.options().isEmpty()) {
             ctx.open(OptionListScreen.create(ui, s, originalKey, q, null));
             return;
         }
@@ -196,39 +190,47 @@ public final class QuestionEditScreen {
      */
     static void persist(AdminUi ui, ScreenContext ctx, SurveyDefinition s, @Nullable String originalKey, Question q,
                         Consumer<Component> onError, Consumer<SurveyDefinition> onSaved) {
-        SurveyDefinition base = ui.service().survey(s.id()).orElse(s);
+        SurveyDefinition base = current(ui, s);
         QuestionEdits.EditResult result = originalKey == null ? QuestionEdits.add(base, q)
                 : QuestionEdits.replace(base, originalKey, q);
         saveResult(ui, ctx, result, onError, onSaved);
+    }
+
+    /** The editable and read-only views share one title: the question's key. */
+    private static Screen.Builder titled(AdminUi ui, Question q) {
+        return AdminSupport.screen(ui, t(ui, EDITOR_QUESTION_TITLE, v("key", AdminSupport.truncate(q.key(), 30))));
+    }
+
+    /** {@code s} as its file is now, or {@code s} itself if the file is gone. */
+    private static SurveyDefinition current(AdminUi ui, SurveyDefinition s) {
+        return ui.service().survey(s.id()).orElse(s);
     }
 
     private static void saveResult(AdminUi ui, ScreenContext ctx, QuestionEdits.EditResult result,
                                    Consumer<Component> onError, Consumer<SurveyDefinition> onSaved) {
         switch (result) {
             case QuestionEdits.Rejected rejected -> onError.accept(AdminSupport.rejection(ui, rejected));
-            case QuestionEdits.Ok ok -> {
-                ctx.open(AdminSupport.loading(ui));
-                ui.service().save(ok.s()).whenComplete((ignored, error) -> {
-                    if (error != null) {
-                        onError.accept(AdminSupport.reason(ui, error));
-                        return;
-                    }
-                    onSaved.accept(ui.service().survey(ok.s().id()).orElse(ok.s()));
-                });
-            }
+            case QuestionEdits.Ok ok -> AdminSupport.act(ui, ctx, () -> ui.service().save(ok.s()),
+                    error -> onError.accept(AdminSupport.reason(ui, error)),
+                    ignored -> onSaved.accept(current(ui, ok.s())));
         }
     }
 
     private static void move(AdminUi ui, ScreenContext ctx, SurveyDefinition s, String key, int delta) {
-        SurveyDefinition base = ui.service().survey(s.id()).orElse(s);
-        Consumer<Component> back = error -> base.question(key)
-                .ifPresent(q -> ctx.open(create(ui, base, key, q, error)));
-        saveResult(ui, ctx, QuestionEdits.move(base, key, delta), back,
-                fresh -> fresh.question(key).ifPresent(q -> ctx.open(create(ui, fresh, key, q, null))));
+        SurveyDefinition base = current(ui, s);
+        saveResult(ui, ctx, QuestionEdits.move(base, key, delta), error -> questionOrList(ui, ctx, base, key, error),
+                fresh -> questionOrList(ui, ctx, fresh, key, null));
+    }
+
+    /** The question's form, or the list if another admin removed the question meanwhile. */
+    private static void questionOrList(AdminUi ui, ScreenContext ctx, SurveyDefinition s, String key,
+                                       @Nullable Component error) {
+        s.question(key).ifPresentOrElse(q -> ctx.open(create(ui, s, key, q, error)),
+                () -> ctx.open(QuestionListScreen.create(ui, s)));
     }
 
     private static void delete(AdminUi ui, ScreenContext ctx, SurveyDefinition s, String key, Question q) {
-        SurveyDefinition base = ui.service().survey(s.id()).orElse(s);
+        SurveyDefinition base = current(ui, s);
         saveResult(ui, ctx, QuestionEdits.remove(base, key),
                 error -> ctx.open(create(ui, base, key, q, error)),
                 fresh -> ctx.open(QuestionListScreen.create(ui, fresh)));

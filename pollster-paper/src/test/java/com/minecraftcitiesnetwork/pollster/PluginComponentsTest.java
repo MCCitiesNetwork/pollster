@@ -7,8 +7,11 @@ import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
 import com.minecraftcitiesnetwork.pollster.config.Messages;
 import com.minecraftcitiesnetwork.pollster.config.Settings;
 import com.minecraftcitiesnetwork.pollster.rewards.RewardRunner;
+import com.minecraftcitiesnetwork.pollster.session.SessionRegistry;
 import com.minecraftcitiesnetwork.pollster.store.LoadReport;
 import com.minecraftcitiesnetwork.pollster.store.SurveyStore;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Server;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
@@ -22,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.nio.file.Path;
@@ -52,6 +56,7 @@ class PluginComponentsTest {
     private final AtomicInteger reloads = new AtomicInteger();
     private final AtomicReference<Messages> messages = new AtomicReference<>(new Messages());
     private ExecutorState exec;
+    private final SessionRegistry sessions = new SessionRegistry(Clock.systemUTC());
     private PluginComponents components;
     private CommandManager<Source> manager;
 
@@ -64,7 +69,8 @@ class PluginComponentsTest {
                 Executors.newVirtualThreadPerTaskExecutor());
         Settings settings = new Settings(null, null, 0, null, null);
         this.components = new PluginComponents(Mockito.mock(Plugin.class), server, log, this.service,
-                new SurveyStore(this.dir.resolve("surveys"), log), new RewardRunner(server, log),
+                new SurveyStore(this.dir.resolve("surveys"), log), this.sessions,
+                new RewardRunner(server, log),
                 () -> settings, this.messages::get, this.exec, this.dir, () -> {
                     this.reloads.incrementAndGet();
                     return CompletableFuture.completedFuture(new LoadReport(0, Map.of()));
@@ -116,10 +122,10 @@ class PluginComponentsTest {
 
             this.manager.commandExecutor().executeCommand(console, command).join();
 
-            org.mockito.ArgumentCaptor<net.kyori.adventure.text.Component> sent =
-                    org.mockito.ArgumentCaptor.forClass(net.kyori.adventure.text.Component.class);
+            ArgumentCaptor<Component> sent =
+                    ArgumentCaptor.forClass(Component.class);
             Mockito.verify(sender).sendMessage(sent.capture());
-            assertEquals("Players only.", net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+            assertEquals("Players only.", PlainTextComponentSerializer
                     .plainText().serialize(sent.getValue()), command);
         }
     }
@@ -135,13 +141,13 @@ class PluginComponentsTest {
         Mockito.when(this.service.lock("kept")).thenReturn(SurveyLock.OK);
         UUID a = UUID.randomUUID();
         UUID b = UUID.randomUUID();
-        this.components.sessions().start(a, flow(changed), false);
-        this.components.sessions().start(b, flow(kept), false);
+        this.sessions.start(a, flow(changed), false);
+        this.sessions.start(b, flow(kept), false);
 
         this.components.endSessionsLostOnReload(Set.of("changed", "kept"), true);
 
-        assertTrue(this.components.sessions().get(a).isEmpty());
-        assertTrue(this.components.sessions().get(b).isPresent());
+        assertTrue(this.sessions.get(a).isEmpty());
+        assertTrue(this.sessions.get(b).isPresent());
     }
 
     @Test
@@ -154,13 +160,13 @@ class PluginComponentsTest {
         Mockito.when(this.service.lock(anyString())).thenReturn(SurveyLock.OK);
         UUID a = UUID.randomUUID();
         UUID b = UUID.randomUUID();
-        this.components.sessions().start(a, flow(closed), false);
-        this.components.sessions().start(b, flow(gone), false);
+        this.sessions.start(a, flow(closed), false);
+        this.sessions.start(b, flow(gone), false);
 
         this.components.endSessionsLostOnReload(Set.of("closed", "gone"), true);
 
-        assertTrue(this.components.sessions().get(a).isEmpty(), "status hand-edited to CLOSED");
-        assertTrue(this.components.sessions().get(b).isEmpty(), "file removed");
+        assertTrue(this.sessions.get(a).isEmpty(), "status hand-edited to CLOSED");
+        assertTrue(this.sessions.get(b).isEmpty(), "file removed");
     }
 
     @Test
@@ -169,11 +175,11 @@ class PluginComponentsTest {
         Mockito.when(this.service.survey("kept")).thenReturn(Optional.of(kept));
         Mockito.when(this.service.lock("kept")).thenReturn(SurveyLock.OK);
         UUID a = UUID.randomUUID();
-        this.components.sessions().start(a, flow(kept), false);
+        this.sessions.start(a, flow(kept), false);
 
         this.components.endSessionsLostOnReload(Set.of("kept"), false);
 
-        assertTrue(this.components.sessions().get(a).isEmpty());
+        assertTrue(this.sessions.get(a).isEmpty());
     }
 
     @Test
@@ -191,12 +197,12 @@ class PluginComponentsTest {
 
     @Test
     void endAllSessions_clearsTheRegistry() {
-        this.components.sessions().start(UUID.randomUUID(), flow(survey("one")), false);
-        this.components.sessions().start(UUID.randomUUID(), flow(survey("two")), true);
+        this.sessions.start(UUID.randomUUID(), flow(survey("one")), false);
+        this.sessions.start(UUID.randomUUID(), flow(survey("two")), true);
 
         this.components.endAllSessions();
 
-        assertTrue(this.components.sessions().all().isEmpty());
+        assertTrue(this.sessions.all().isEmpty());
     }
 
     private static SurveyDefinition survey(String id) {

@@ -3,8 +3,6 @@ package com.minecraftcitiesnetwork.pollster.ui.admin;
 import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
-import com.minecraftcitiesnetwork.pollster.ui.Button;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -25,15 +23,15 @@ public final class QuestionListScreen {
     }
 
     public static @NotNull Screen create(@NotNull AdminUi ui, @NotNull SurveyDefinition s) {
-        boolean draft = s.status() == SurveyStatus.DRAFT;
-        Screen.Builder b = Screen.builder(ui.style().title(t(ui, EDITOR_QUESTIONS_TITLE, v("name", AdminSupport.truncate(s.name(), 30)))));
+        boolean draft = s.status().contentEditable();
+        Screen.Builder b = AdminSupport.screen(ui, t(ui, EDITOR_QUESTIONS_TITLE, v("name", AdminSupport.staffLine(s.name(), 30))));
         if (!draft) {
             b.body(Component.text(t(ui, EDITOR_QUESTIONS_LOCKED_NOTE), NamedTextColor.GRAY));
         }
         List<Question> questions = s.questions();
         for (int i = 0; i < questions.size(); i++) {
             Question q = questions.get(i);
-            String label = (i + 1) + ". [" + q.type() + "] " + AdminSupport.truncate(q.text(), 40)
+            String label = (i + 1) + ". [" + q.type() + "] " + AdminSupport.staffLine(q.text(), 40)
                     + (q.showIf() != null ? " ⓘ" : "");
             b.button(AdminSupport.wide(ui.style().edit(label), ctx -> ctx.open(QuestionEditScreen.create(ui, s, q, null))));
         }
@@ -41,7 +39,7 @@ public final class QuestionListScreen {
             b.button(AdminSupport.wide(ui.style().primary(t(ui, EDITOR_QUESTIONS_ADD)), ctx ->
                     ctx.open(QuestionEditScreen.create(ui, s, null, newQuestion(ui, s), null))));
         }
-        b.button(AdminSupport.wide(ui.style().secondary(t(ui, EDITOR_COMMON_BACK)), ctx -> HubScreen.open(ui, ctx, s.id())));
+        b.button(AdminSupport.wide(ui.style().back(), ctx -> HubScreen.open(ui, ctx, s.id())));
         return b.build();
     }
 

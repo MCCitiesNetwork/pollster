@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.pollster.api.report;
 
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -26,5 +27,14 @@ public record SurveyReport(SurveyDefinition survey, int participants, OptionalDo
 
     public SurveyReport withPlayerNames(Map<UUID, String> names) {
         return new SurveyReport(this.survey, this.participants, this.averageSeconds, this.questions, names);
+    }
+
+    public SurveyReport withQuestions(List<QuestionReport> questions) {
+        return new SurveyReport(this.survey, this.participants, this.averageSeconds, questions, this.playerNames);
+    }
+
+    /** The name to show beside an answer, or null when there is none (always so in an anonymous report). */
+    public @Nullable String authorOf(TextAnswer answer) {
+        return answer.player() == null ? null : this.playerNames.get(answer.player());
     }
 }

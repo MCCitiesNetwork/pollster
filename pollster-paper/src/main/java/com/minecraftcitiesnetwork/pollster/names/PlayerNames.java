@@ -14,6 +14,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface PlayerNames {
 
-    /** Never fails; every requested id is a key; empty when unknown. Completes on any thread. */
+    /**
+     * Empty when a name is unknown; an id may be missing from the map. Completes on any thread, and may
+     * fail or throw: the caller falls back to unknown names and logs why.
+     */
     @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(@NotNull Collection<UUID> ids);
 }

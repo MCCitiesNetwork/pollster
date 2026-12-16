@@ -55,22 +55,24 @@ public final class PollsterDatabase implements AutoCloseable {
     }
 
     /**
-     * Builds the JDBC URL, pinning the connection's time zone to the JVM's default.
+     * Builds the JDBC URL, pinning the connection's time zone to UTC.
      *
-     * <p>Timestamps written by the JVM are compared in SQL against {@code NOW()}. If the database
-     * server's time zone differs from the JVM's, those two clocks disagree.
-     * {@code connectionTimeZone=LOCAL} plus {@code forceConnectionTimeZoneToSession=true} makes the
-     * driver set the session {@code time_zone} to the JVM default so both agree.
+     * <p>{@code DATETIME} columns keep a wall-clock time with no zone. Written in UTC, they mean the
+     * same instant to every server sharing the database, survive a change of the host's zone, and
+     * have no hour that repeats when daylight saving ends. {@code forceConnectionTimeZoneToSession}
+     * also sets the session {@code time_zone}, so {@code NOW()} in SQL agrees with the JVM's instants,
+     * and {@code preserveInstants} makes the driver convert each value to UTC instead of writing it in
+     * the JVM's zone.
      *
      * <p>An explicit {@code connectionTimeZone} in the configured URL is left untouched.
      */
-    private static @NotNull String jdbcUrl(@NotNull DatabaseSettings settings) {
+    static @NotNull String jdbcUrl(@NotNull DatabaseSettings settings) {
         String url = "jdbc:" + settings.url();
         if (url.contains("connectionTimeZone=")) {
             return url;
         }
         String separator = url.contains("?") ? "&" : "?";
-        return url + separator + "connectionTimeZone=LOCAL&forceConnectionTimeZoneToSession=true";
+        return url + separator + "connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true";
     }
 
     private static @NotNull SqlSessionFactory buildSessionFactory(@NotNull DataSource dataSource) {

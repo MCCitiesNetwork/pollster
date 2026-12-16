@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +41,16 @@ class SessionRegistryTest {
         assertFalse(this.registry.isCurrent(p, first.token()));
         assertTrue(this.registry.isCurrent(p, second.token()));
         assertEquals(1, this.registry.all().size());
+    }
+
+    @Test
+    void token_isTheCurrentSessionsAndEmptyWithoutOne() {
+        UUID p = UUID.randomUUID();
+        assertEquals(OptionalLong.empty(), this.registry.token(p));
+        PlayerSession session = this.registry.start(p, flow("one-aaa"), false);
+        assertEquals(OptionalLong.of(session.token()), this.registry.token(p));
+        this.registry.end(p);
+        assertEquals(OptionalLong.empty(), this.registry.token(p));
     }
 
     @Test

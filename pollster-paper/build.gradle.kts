@@ -3,27 +3,27 @@ import me.drownek.plugwright.local.LocalMode
 plugins {
     `java-library`
     `pollster-conventions`
-    id("xyz.jpenilla.run-paper") version "3.0.2"
-    id("com.gradleup.shadow") version "9.3.1"
-    id("io.github.drownek.plugwright") version "3.0.0"
+    alias(libs.plugins.run.paper)
+    alias(libs.plugins.shadow)
+    alias(libs.plugins.plugwright)
 }
 
 dependencies {
     implementation(project(":pollster-backend"))
-    compileOnly("io.papermc.paper:paper-api:26.3.build.211-stable")
+    compileOnly(libs.paper.api)
     // Soft dependency: the API classes come from the Namebook plugin at runtime (join-classpath).
-    compileOnly("com.minecraftcitiesnetwork:namebook-api:1.0.0-SNAPSHOT")
-    implementation("org.incendo:cloud-paper:2.0.1")
-    implementation("org.spongepowered:configurate-yaml:4.2.0")
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.18.2")
+    compileOnly(libs.namebook.api)
+    implementation(libs.cloud.paper)
+    implementation(libs.configurate.yaml)
+    implementation(libs.jackson.databind)
     // Shared helpers (MessageContainer, ComponentSerializer, SchemaMigrator). Deliberately NOT
     // relocated in shadowJar, matching the other plugins that share it.
-    implementation("com.minecraftcitiesnetwork:plugin-infrastructure:1.0.0-SNAPSHOT")
+    implementation(libs.plugin.infrastructure)
 
-    testImplementation("io.papermc.paper:paper-api:26.3.build.211-stable")
-    testImplementation("com.minecraftcitiesnetwork:namebook-api:1.0.0-SNAPSHOT")
-    testImplementation("org.mockito:mockito-core:5.23.0")
-    testImplementation("org.mockito:mockito-junit-jupiter:5.23.0")
+    testImplementation(libs.paper.api)
+    testImplementation(libs.namebook.api)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.junit.jupiter)
 }
 
 // --- Development database (see compose.dev.yml) ---------------------------------
@@ -171,8 +171,8 @@ tasks {
 // A separate task: never wired into test, check or build. Run with
 // `./gradlew :pollster-paper:plugwrightTest`. Needs Docker (for the dev MariaDB) and Node.js.
 //
-// The server runs Paper 26.3. The bots connect as Minecraft 1.21.11 clients and ViaVersion
-// plus ViaBackwards translate; see src/test/e2e/plugins/test-server.ts.
+// The server runs Paper 26.3. The MCCitiesNetwork plugwright fork's bots speak 26.3 natively,
+// so the server needs no protocol translation; see src/test/e2e/plugins/test-server.ts.
 
 plugwright {
     testsDir.set(file("src/test/e2e"))
@@ -182,8 +182,6 @@ plugwright {
             minecraftVersion.set(serverMinecraftVersion)
             acceptEula.set(true)
             writeFiles {
-                // The generated server starts with its whitelist on, and the bots are not on it.
-                file("server.properties", "white-list=false\n")
                 // The same MariaDB as runServer (compose.dev.yml). Specs use a fresh survey id
                 // per test, so responses left over from earlier runs never collide.
                 file("plugins/Pollster/database.yml", devDbYaml)
@@ -197,10 +195,6 @@ plugwright {
                       repeat: 0s
                 """.trimIndent() + "\n")
             }
-            downloadPlugins {
-                url("https://cdn.modrinth.com/data/P1OZGk5p/versions/Fkfcr89K/ViaVersion-5.12.2.jar")
-                url("https://cdn.modrinth.com/data/NpvuJQoq/versions/WFO37e8T/ViaBackwards-5.12.2.jar")
-            }
             plugins { local("test-server") }
         }
     }
@@ -211,7 +205,7 @@ tasks.matching { it.name == "plugwrightProvisionLocal" }.configureEach {
     dependsOn(startDevDb)
 }
 
-// Plugwright 3.0.0's tasks keep a Project reference, which the configuration cache cannot store.
+// Plugwright's tasks keep a Project reference, which the configuration cache cannot store.
 tasks.matching { it.name.startsWith("plugwright") }.configureEach {
-    notCompatibleWithConfigurationCache("plugwright 3.0.0 tasks hold a Project reference")
+    notCompatibleWithConfigurationCache("plugwright tasks hold a Project reference")
 }

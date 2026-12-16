@@ -1,7 +1,10 @@
 package com.minecraftcitiesnetwork.pollster.api.report;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Stored answers for one question.
@@ -16,9 +19,9 @@ public record QuestionTally(int answeredRespondents, int skipped, Map<String, In
 
     public QuestionTally {
         // Copies keep iteration order, which the report shows for removed options.
-        optionVotes = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(optionVotes));
-        selectionsPerRespondent = java.util.Collections.unmodifiableMap(
-                new java.util.TreeMap<>(selectionsPerRespondent));
+        optionVotes = Collections.unmodifiableMap(new LinkedHashMap<>(optionVotes));
+        selectionsPerRespondent = Collections.unmodifiableMap(
+                new TreeMap<>(selectionsPerRespondent));
         texts = List.copyOf(texts);
     }
 

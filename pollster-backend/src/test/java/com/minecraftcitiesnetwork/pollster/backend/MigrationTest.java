@@ -57,10 +57,27 @@ class MigrationTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void migrate_indexesResponsesByPlayer_forTheCompletedSurveysLookup() throws SQLException {
+        // surveysCompletedBy filters on player_uuid alone; uq_response leads with survey_id, so it cannot help.
+        Set<String> indexes = new TreeSet<>();
+        try (Connection connection = database.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT CONCAT(index_name, ':', seq_in_index, ':', column_name) FROM information_schema.statistics"
+                             + " WHERE table_schema = DATABASE() AND table_name = 'pollster_responses'")) {
+            while (rs.next()) {
+                indexes.add(rs.getString(1));
+            }
+        }
+        assertEquals(Set.of("PRIMARY:1:id", "uq_response:1:survey_id", "uq_response:2:player_uuid",
+                "ix_player:1:player_uuid"), indexes);
+    }
+
+    @Test
     void migrate_isIdempotent() throws SQLException {
         try (PollsterDatabase second = PollsterDatabase.open(settings(), Logger.getLogger("test"));
              Connection connection = second.dataSource().getConnection()) {
-            assertEquals(1, currentVersion(connection));
+            assertEquals(PollsterMigrator.STEPS.size(), currentVersion(connection));
         }
     }
 

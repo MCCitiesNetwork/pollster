@@ -1,3 +1,4 @@
+import { barWidth, largest } from '../maths';
 import type { SnapshotQuestion } from '../snapshot';
 import { MultipleDistribution } from './MultipleDistribution';
 import { QuestionMeta } from './QuestionMeta';
@@ -17,7 +18,7 @@ export function ChoiceResult({ question, participants }: Props) {
   // Percentages are of people who answered, so skips do not shrink every bar.
   const answered = question.shownTo - question.skipped;
   const options = [...question.options].sort((a, b) => b.votes - a.votes);
-  const max = options.reduce((m, o) => Math.max(m, o.votes), 0);
+  const max = largest(options.map((o) => o.votes));
 
   return (
     <section className="card">
@@ -37,7 +38,7 @@ export function ChoiceResult({ question, participants }: Props) {
               </span>
             </div>
             <div className="bar-track" aria-hidden="true">
-              <div className="bar-fill" style={{ width: `${max > 0 ? (o.votes / max) * 100 : 0}%` }} />
+              <div className="bar-fill" style={{ width: barWidth(o.votes, max) }} />
             </div>
           </li>
         ))}

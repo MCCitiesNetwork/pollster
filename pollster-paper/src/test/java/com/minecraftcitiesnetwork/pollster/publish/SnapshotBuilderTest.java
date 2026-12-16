@@ -24,11 +24,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
-import java.util.Random;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SnapshotBuilderTest {
@@ -36,14 +34,14 @@ class SnapshotBuilderTest {
     private static final Instant NOW = Instant.parse("2026-10-22T18:00:00Z");
     private static final Instant OPENED = Instant.parse("2026-10-01T09:00:00Z");
 
-    private static SnapshotBuilder builder(long seed) {
-        return new SnapshotBuilder(Clock.fixed(NOW, ZoneOffset.UTC), new Random(seed));
+    private static SnapshotBuilder builder() {
+        return new SnapshotBuilder(Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static List<TextAnswer> answers(int count) {
         List<TextAnswer> list = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            list.add(new TextAnswer("answer " + i, new UUID(0, i), NOW));
+            list.add(new TextAnswer("answer " + i, new UUID(0, i)));
         }
         return list;
     }
@@ -88,23 +86,20 @@ class SnapshotBuilderTest {
     }
 
     @Test
-    void snapshot_anonymousHasNoNamesAndShuffles() {
-        ObjectNode snapshot = builder(42).build(report(true), OPENED, null);
-        JsonNode answers = textAnswers(snapshot);
+    void snapshot_anonymousHasNoNamesAndKeepsTheReportsOrder() {
+        // The service mixes an anonymous report's answers; the snapshot writes them as given.
+        ObjectNode snapshot = builder().build(report(true), OPENED, null);
         List<String> order = new ArrayList<>();
-        for (JsonNode answer : answers) {
+        for (JsonNode answer : textAnswers(snapshot)) {
             assertTrue(answer.get("player").isNull());
             order.add(answer.get("text").asText());
         }
-        assertEquals(12, order.size());
-        List<String> input = answers(12).stream().map(TextAnswer::text).toList();
-        assertNotEquals(input, order);
-        assertEquals(input.stream().sorted().toList(), order.stream().sorted().toList());
+        assertEquals(answers(12).stream().map(TextAnswer::text).toList(), order);
     }
 
     @Test
     void snapshot_namedUsesResolvedNames() {
-        ObjectNode snapshot = builder(42).build(report(false), OPENED, null);
+        ObjectNode snapshot = builder().build(report(false), OPENED, null);
         JsonNode answers = textAnswers(snapshot);
         for (int i = 0; i < 11; i++) {
             assertEquals("answer " + i, answers.get(i).get("text").asText());
@@ -115,7 +110,7 @@ class SnapshotBuilderTest {
 
     @Test
     void snapshot_matchesSpecShape() {
-        ObjectNode s = builder(1).build(report(false), OPENED, null);
+        ObjectNode s = builder().build(report(false), OPENED, null);
         assertEquals(1, s.get("format").asInt());
         assertEquals("2026-10-22T18:00:00Z", s.get("generatedAt").asText());
         JsonNode survey = s.get("survey");
@@ -157,7 +152,7 @@ class SnapshotBuilderTest {
 
     @Test
     void snapshot_closedSurveyWritesClosedAt() {
-        ObjectNode s = builder(1).build(report(false), OPENED, NOW);
+        ObjectNode s = builder().build(report(false), OPENED, NOW);
         assertEquals("2026-10-22T18:00:00Z", s.get("survey").get("closedAt").asText());
     }
 
@@ -169,9 +164,9 @@ class SnapshotBuilderTest {
         Path target = Path.of(dir);
         Files.createDirectories(target);
         Files.writeString(target.resolve("named.json"), mapper.writerWithDefaultPrettyPrinter()
-                .writeValueAsString(builder(7).build(viewerReport(false), OPENED, null)) + "\n");
+                .writeValueAsString(builder().build(viewerReport(false), OPENED, null)) + "\n");
         Files.writeString(target.resolve("anonymous.json"), mapper.writerWithDefaultPrettyPrinter()
-                .writeValueAsString(builder(7).build(viewerReport(true), OPENED,
+                .writeValueAsString(builder().build(viewerReport(true), OPENED,
                         Instant.parse("2026-10-20T09:00:00Z"))) + "\n");
     }
 
@@ -237,7 +232,7 @@ class SnapshotBuilderTest {
         Map<UUID, String> names = new HashMap<>();
         for (int i = 0; i < REASONS.length; i++) {
             UUID player = new UUID(0, i);
-            answers.add(new TextAnswer(REASONS[i][0], player, NOW));
+            answers.add(new TextAnswer(REASONS[i][0], player));
             names.put(player, REASONS[i][1]);
         }
         List<QuestionReport> reports = List.of(

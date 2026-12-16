@@ -1,17 +1,25 @@
 package com.minecraftcitiesnetwork.pollster.ui.admin;
 
+import com.minecraftcitiesnetwork.pollster.SurveyInvalidException;
+import com.minecraftcitiesnetwork.pollster.SurveyLifecycleException;
 import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.api.model.Option;
 import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
+import com.minecraftcitiesnetwork.pollster.api.report.OptionResult;
+import com.minecraftcitiesnetwork.pollster.api.report.QuestionReport;
+import com.minecraftcitiesnetwork.pollster.api.report.SurveyReport;
+import com.minecraftcitiesnetwork.pollster.api.report.TextAnswer;
 import com.minecraftcitiesnetwork.pollster.api.result.OpenResult;
+import com.minecraftcitiesnetwork.pollster.api.validation.ValidationProblem;
+import com.minecraftcitiesnetwork.pollster.config.BundledMessages;
 import com.minecraftcitiesnetwork.pollster.config.Messages;
 import com.minecraftcitiesnetwork.pollster.store.SurveyStore;
 import com.minecraftcitiesnetwork.pollster.ui.Button;
+import com.minecraftcitiesnetwork.pollster.ui.FakeScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
-import com.minecraftcitiesnetwork.pollster.ui.ScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.Style;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -25,6 +33,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
@@ -37,7 +47,6 @@ final class AdminFixture {
     final SurveyStore store;
     final SurveyService service = Mockito.mock(SurveyService.class);
     final Messages messages = BundledMessages.load();
-    final List<String> endedSessions = new ArrayList<>();
     final List<String> previews = new ArrayList<>();
     final List<String> reports = new ArrayList<>();
     final Map<String, Integer> counts = new HashMap<>();
@@ -57,8 +66,10 @@ final class AdminFixture {
         this.messages.setMessage("editor.anonymous-locked", "Anonymous is draft only.");
         this.messages.setMessage("errors.survey-unavailable", "This survey is no longer available.");
         wireService();
+        // Staff by default; a test about permissions takes them away.
+        Mockito.when(this.player.hasPermission(anyString())).thenReturn(true);
         this.ui = new AdminUi(this.service, this.store, this.messages, new Style(this.messages),
-                this.endedSessions::add, (p, s) -> this.previews.add(s.id()), (p, id) -> this.reports.add(id));
+                (p, s) -> this.previews.add(s.id()), (p, id) -> this.reports.add(id));
     }
 
     private void wireService() {
@@ -67,9 +78,18 @@ final class AdminFixture {
         Mockito.when(this.service.lock(anyString())).thenReturn(SurveyService.SurveyLock.OK);
         Mockito.when(this.service.responseCounts())
                 .thenAnswer(i -> CompletableFuture.completedFuture(new HashMap<>(this.counts)));
+        Mockito.when(this.service.responseCount(anyString()))
+                .thenAnswer(i -> CompletableFuture.completedFuture(this.counts.getOrDefault(i.<String>getArgument(0), 0)));
         Mockito.when(this.service.save(any())).thenAnswer(i -> {
+            SurveyDefinition updated = i.getArgument(0);
+            // As the real service: a closed survey does not change at all.
+            boolean closed = this.store.get(updated.id()).map(s -> s.status() == SurveyStatus.CLOSED).orElse(false);
+            if (closed && !this.store.get(updated.id()).orElseThrow().equals(updated)) {
+                return CompletableFuture.failedFuture(new SurveyLifecycleException(
+                        SurveyLifecycleException.Reason.CLOSED, "Survey '" + updated.id() + "' is closed."));
+            }
             try {
-                this.store.save(i.getArgument(0));
+                this.store.save(updated);
                 return CompletableFuture.completedFuture(null);
             } catch (IllegalArgumentException e) {
                 return CompletableFuture.failedFuture(e);
@@ -108,10 +128,14 @@ final class AdminFixture {
             return CompletableFuture.completedFuture(null);
         });
         Mockito.when(this.service.duplicate(anyString(), anyString())).thenAnswer(i -> {
+            String newId = i.getArgument(1);
+            if (this.store.exists(newId)) {
+                // As the service refuses it.
+                return CompletableFuture.failedFuture(new SurveyInvalidException(List.of(
+                        new ValidationProblem(null, ValidationProblem.Code.SURVEY_ID_TAKEN, Map.of("id", newId)))));
+            }
             SurveyDefinition src = this.store.get(i.getArgument(0)).orElseThrow();
-            SurveyDefinition copy = new SurveyDefinition(i.getArgument(1), src.name(), src.description(),
-                    SurveyStatus.DRAFT, src.anonymous(), src.featured(), src.requiresPermission(),
-                    src.rewards(), src.questions());
+            SurveyDefinition copy = src.withId(i.getArgument(1)).withStatus(SurveyStatus.DRAFT);
             save(copy);
             return CompletableFuture.completedFuture(copy);
         });
@@ -144,8 +168,31 @@ final class AdminFixture {
         return s;
     }
 
-    FakeContext context() {
-        return new FakeContext(this.player);
+    /** A report on a choice and a text question, with {@code answers} text answers. */
+    static SurveyReport report(boolean anonymous, int answers, String text) {
+        Question single = new Question("tree", QuestionType.SINGLE, "Which tree?",
+                List.of(new Option("a", "Alder"), new Option("b", "Birch")), true, 0, 0, null);
+        Question why = new Question("why", QuestionType.TEXT, "Why?", List.of(), false, 0, 0, "tree == a");
+        SurveyDefinition survey = new SurveyDefinition("poll", "Poll", "d", SurveyStatus.OPEN, anonymous, false,
+                false, List.of(), List.of(single, why));
+        List<TextAnswer> texts = new ArrayList<>();
+        Map<UUID, String> names = new HashMap<>();
+        for (int i = 0; i < answers; i++) {
+            UUID player = new UUID(0, i);
+            texts.add(new TextAnswer(text + i, player));
+            names.put(player, "Steve" + i);
+        }
+        return new SurveyReport(survey, 10, OptionalDouble.of(90),
+                List.of(new QuestionReport(single, 10, 0,
+                                List.of(new OptionResult("a", "Alder", 5, 50.0), new OptionResult("b", "Birch", 5, 50.0)),
+                                Map.of(), List.of()),
+                        new QuestionReport(why, 4, 0, List.of(), Map.of(), texts)),
+                // The service resolves names only for a survey that shows them.
+                anonymous ? Map.of() : names);
+    }
+
+    FakeScreenContext context() {
+        return new FakeScreenContext(this.player);
     }
 
     static String plain(Component c) {
@@ -168,32 +215,4 @@ final class AdminFixture {
         return s.buttons().stream().anyMatch(b -> plain(b.label()).contains(labelContains));
     }
 
-    static final class FakeContext implements ScreenContext {
-        final Player player;
-        final Map<String, String> texts = new HashMap<>();
-        final Map<String, Boolean> bools = new HashMap<>();
-        final Map<String, Float> numbers = new HashMap<>();
-        final List<Screen> opened = new ArrayList<>();
-        boolean closed;
-
-        FakeContext(Player player) {
-            this.player = player;
-        }
-
-        Screen last() {
-            return this.opened.get(this.opened.size() - 1);
-        }
-
-        FakeContext text(String key, String value) {
-            this.texts.put(key, value);
-            return this;
-        }
-
-        @Override public Player player() { return this.player; }
-        @Override public String text(String key) { return this.texts.get(key); }
-        @Override public Boolean bool(String key) { return this.bools.get(key); }
-        @Override public Float number(String key) { return this.numbers.get(key); }
-        @Override public void open(Screen screen) { this.opened.add(screen); }
-        @Override public void close() { this.closed = true; }
-    }
 }

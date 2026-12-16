@@ -3,15 +3,9 @@ package com.minecraftcitiesnetwork.pollster.backend;
 import com.minecraftcitiesnetwork.pollster.api.flow.Answer;
 import com.minecraftcitiesnetwork.pollster.api.result.OpenResult;
 import com.minecraftcitiesnetwork.pollster.api.result.SubmitResult;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.sql.Connection;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,34 +17,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MariaPollsterBackendTest extends AbstractDatabaseTest {
-
-    private static final String HASH = "a".repeat(64);
-    private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
-
-    private MariaPollsterBackend backend;
-
-    @BeforeEach
-    void createBackend() {
-        this.backend = new MariaPollsterBackend(database);
-    }
-
-    private ResponseSubmission submission(String surveyId, UUID player, List<AnswerRowInput> answers) {
-        return new ResponseSubmission(surveyId, HASH, player, NOW.minusSeconds(30), NOW, answers);
-    }
-
-    private int count(String sql) throws SQLException {
-        try (Connection connection = database.dataSource().getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery(sql)) {
-            rs.next();
-            return rs.getInt(1);
-        }
-    }
 
     @Test
     void submit_savesResponseAndAnswers() throws SQLException {
@@ -67,6 +39,47 @@ class MariaPollsterBackendTest extends AbstractDatabaseTest {
         assertEquals(2, count("SELECT COUNT(*) FROM pollster_answers WHERE question_key = 'q1'"));
         assertTrue(this.backend.hasResponded("s", player));
         assertEquals(Set.of("s"), this.backend.completedSurveys(player));
+    }
+
+    @Test
+    void submit_returnsTheNewRowsId_andItsAnswersHangOffThatRow() throws SQLException {
+        this.backend.open("s", HASH, NOW);
+        List<AnswerRowInput> one = AnswerRowInput.fromAnswers(Map.of("q1", new Answer.Text("hi")));
+
+        long first = assertInstanceOf(SubmitResult.Saved.class,
+                this.backend.submit(submission("s", UUID.randomUUID(), one))).responseId();
+        long second = assertInstanceOf(SubmitResult.Saved.class,
+                this.backend.submit(submission("s", UUID.randomUUID(), one))).responseId();
+
+        assertFalse(first == second);
+        for (long id : List.of(first, second)) {
+            assertEquals(1, count("SELECT COUNT(*) FROM pollster_responses WHERE id = " + id));
+            assertEquals(1, count("SELECT COUNT(*) FROM pollster_answers WHERE response_id = " + id));
+        }
+    }
+
+    @Test
+    void hasResponded_isOnlyTrueForThatPlayerAndSurvey() {
+        this.backend.open("s", HASH, NOW);
+        this.backend.open("other", HASH, NOW);
+        UUID player = UUID.randomUUID();
+        this.backend.submit(submission("other", player, List.of()));
+        this.backend.submit(submission("s", UUID.randomUUID(), List.of()));
+
+        assertFalse(this.backend.hasResponded("s", player));
+        assertTrue(this.backend.hasResponded("other", player));
+    }
+
+    @Test
+    void responseCount_countsOneSurveysResponsesAndIsZeroForNone() {
+        this.backend.open("s", HASH, NOW);
+        this.backend.open("other", HASH, NOW);
+        this.backend.submit(submission("s", UUID.randomUUID(), List.of()));
+        this.backend.submit(submission("s", UUID.randomUUID(), List.of()));
+        this.backend.submit(submission("other", UUID.randomUUID(), List.of()));
+
+        assertEquals(2, this.backend.responseCount("s"));
+        assertEquals(0, this.backend.responseCount("never-opened"));
     }
 
     @Test
@@ -149,6 +162,20 @@ class MariaPollsterBackendTest extends AbstractDatabaseTest {
     void open_twice_returnsAlreadyOpened() {
         assertInstanceOf(OpenResult.Opened.class, this.backend.open("s", HASH, NOW));
         assertInstanceOf(OpenResult.AlreadyOpened.class, this.backend.open("s", HASH, NOW));
+    }
+
+    @Test
+    void states_readsEverySurveysStateInOneCall() {
+        assertEquals(Map.of(), this.backend.states());
+        this.backend.open("s", HASH, NOW);
+        this.backend.open("other", HASH, NOW);
+        this.backend.close("other", NOW);
+
+        Map<String, SurveyStateRecord> states = this.backend.states();
+
+        assertEquals(Set.of("s", "other"), states.keySet());
+        assertEquals(this.backend.state("s").orElseThrow(), states.get("s"));
+        assertEquals(this.backend.state("other").orElseThrow(), states.get("other"));
     }
 
     @Test

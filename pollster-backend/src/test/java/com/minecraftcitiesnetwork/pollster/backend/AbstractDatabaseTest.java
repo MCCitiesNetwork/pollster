@@ -9,13 +9,16 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.logging.Logger;
 
 abstract class AbstractDatabaseTest {
 
-    private static final String ROOT_PASSWORD = "rootpass";
+    protected static final String ROOT_PASSWORD = "rootpass";
     private static final String VERSION_TABLE = "pollster_schema_version";
 
     // One container and one pool for every test class; both are torn down with the JVM.
@@ -26,7 +29,12 @@ abstract class AbstractDatabaseTest {
         CONTAINER.start();
     }
 
+    protected static final String HASH = "a".repeat(64);
+    protected static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+
     protected static PollsterDatabase database;
+
+    protected MariaPollsterBackend backend;
 
     /** The settings for the shared container, as the plugin would be configured. */
     protected static DatabaseSettings settings() {
@@ -63,5 +71,39 @@ abstract class AbstractDatabaseTest {
             }
             statement.execute("SET FOREIGN_KEY_CHECKS = 1");
         }
+    }
+
+    @BeforeEach
+    void createBackend() {
+        this.backend = new MariaPollsterBackend(database);
+    }
+
+    /** A submission for {@link #HASH} that started 30 seconds before {@link #NOW}. */
+    protected static ResponseSubmission submission(String surveyId, UUID player, List<AnswerRowInput> answers) {
+        return new ResponseSubmission(surveyId, HASH, player, NOW.minusSeconds(30), NOW, answers);
+    }
+
+    /** The first column of the first row of {@code sql}, as an int. */
+    protected static int count(String sql) throws SQLException {
+        return queryScalar(sql, rs -> rs.getInt(1));
+    }
+
+    /** The first column of the first row of {@code sql}, as a string. */
+    protected static String string(String sql) throws SQLException {
+        return queryScalar(sql, rs -> rs.getString(1));
+    }
+
+    private static <T> T queryScalar(String sql, ColumnReader<T> read) throws SQLException {
+        try (Connection connection = database.dataSource().getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(sql)) {
+            rs.next();
+            return read.read(rs);
+        }
+    }
+
+    @FunctionalInterface
+    private interface ColumnReader<T> {
+        T read(ResultSet rs) throws SQLException;
     }
 }

@@ -15,7 +15,7 @@ npm run dev
 Open `http://localhost:5173/pollster/#<key>`. Use `?paste=<url>` to fetch from a
 different paste service, for example `?paste=http://localhost:8080`.
 
-The default paste service is `https://bytebin.lucko.me`. Change it at build time
+The default paste service is `https://api.pastes.dev`. Change it at build time
 with the `VITE_PASTE_URL` environment variable.
 
 `src/fixtures/*.json` are sample snapshots (format 1) used by the tests.

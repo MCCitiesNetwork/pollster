@@ -21,9 +21,15 @@ public interface PollsterBackend {
 
     Optional<SurveyStateRecord> state(String surveyId);
 
+    /** Every survey's state row, by survey id, read in one query. */
+    Map<String, SurveyStateRecord> states();
+
     SubmitResult submit(ResponseSubmission submission);
 
     boolean hasResponded(String surveyId, UUID player);
+
+    /** How many players responded to one survey; 0 for a survey with none. */
+    int responseCount(String surveyId);
 
     Set<String> completedSurveys(UUID player);
 

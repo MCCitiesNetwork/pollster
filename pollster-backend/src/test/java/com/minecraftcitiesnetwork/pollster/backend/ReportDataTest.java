@@ -5,8 +5,6 @@ import com.minecraftcitiesnetwork.pollster.api.report.ReportData;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,14 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReportDataTest extends AbstractDatabaseTest {
 
-    private static final String HASH = "a".repeat(64);
-    private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
-
-    private MariaPollsterBackend backend;
-
+    // Runs after the superclass's @BeforeEach methods, so the tables are empty and the backend exists.
     @BeforeEach
-    void createBackend() {
-        this.backend = new MariaPollsterBackend(database);
+    void openSurvey() {
         this.backend.open("s", HASH, NOW);
     }
 
@@ -69,7 +62,6 @@ class ReportDataTest extends AbstractDatabaseTest {
 
         assertEquals("hello", tally.texts().getFirst().text());
         assertEquals(player, tally.texts().getFirst().player());
-        assertEquals(NOW, tally.texts().getFirst().submittedAt());
         assertEquals(1, tally.answeredRespondents());
     }
 

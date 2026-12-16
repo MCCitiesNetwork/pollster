@@ -10,6 +10,10 @@ final class ConfigTestSupport {
 
     /** Loads the bundled resources exactly as the plugin does. */
     static ConfigLoader loader(Path dataFolder) {
-        return new ConfigLoader(dataFolder, ConfigLoader.class.getClassLoader(), Logger.getLogger("test"));
+        return loader(dataFolder, Logger.getLogger("test"));
+    }
+
+    static ConfigLoader loader(Path dataFolder, Logger log) {
+        return new ConfigLoader(dataFolder, ConfigLoader.class.getClassLoader(), log);
     }
 }

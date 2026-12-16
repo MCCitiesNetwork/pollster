@@ -1,23 +1,21 @@
 package com.minecraftcitiesnetwork.pollster.ui.admin;
 
-import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.pollster.api.report.QuestionReport;
 import com.minecraftcitiesnetwork.pollster.api.report.SurveyReport;
 import com.minecraftcitiesnetwork.pollster.api.report.TextAnswer;
 import com.minecraftcitiesnetwork.pollster.ui.Button;
+import com.minecraftcitiesnetwork.pollster.ui.PlayerText;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
+import com.minecraftcitiesnetwork.pollster.ui.StaffText;
 import com.minecraftcitiesnetwork.pollster.ui.Style;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
-import java.util.Random;
 
 import static com.minecraftcitiesnetwork.pollster.config.MessageKeys.*;
+import static com.minecraftcitiesnetwork.pollster.ui.admin.AdminSupport.v;
 
 /** A paginated list of the answers to one text question. Names show only for non-anonymous surveys. */
 public final class TextAnswersScreen {
@@ -32,21 +30,21 @@ public final class TextAnswersScreen {
         Style style = deps.style();
         QuestionReport question = report.questions().stream()
                 .filter(q -> q.question().key().equals(questionKey)).findFirst().orElse(null);
-        Button back = Button.of(style.secondary(style.text(EDITOR_COMMON_BACK)), ctx -> ctx.open(ReportScreen.create(deps, report)));
+        Button back = Button.of(style.back(), ctx -> ctx.open(ReportScreen.create(deps, report)));
         if (question == null) {
-            return Screen.builder(style.title(style.text(REPORT_ANSWERS_TITLE)))
+            return ReportScreen.builder(style, style.text(REPORT_ANSWERS_TITLE))
                     .body(Component.text(style.text(REPORT_ANSWERS_MISSING_QUESTION), NamedTextColor.GRAY))
                     .button(back).build();
         }
 
-        boolean showNames = !report.survey().anonymous();
-        List<TextAnswer> all = showNames ? question.texts() : shuffled(report, questionKey, question.texts());
+        // An anonymous report comes already mixed and without authors (see SurveyService.report).
+        List<TextAnswer> all = question.texts();
         int pages = Math.max(1, (all.size() + PAGE_SIZE - 1) / PAGE_SIZE);
         int current = Math.max(0, Math.min(page, pages - 1));
-        Screen.Builder screen = Screen.builder(style.title(style.text(REPORT_ANSWERS_TITLE_PAGED,
-                MessageContainer.value("page", String.valueOf(current + 1)),
-                MessageContainer.value("pages", String.valueOf(pages)))));
-        screen.body(style.edit(ReportScreen.plain(question.question().text())));
+        Screen.Builder screen = ReportScreen.builder(style, style.text(REPORT_ANSWERS_TITLE_PAGED,
+                v("page", current + 1),
+                v("pages", pages)));
+        screen.body(style.edit(StaffText.plain(question.question().text())));
         if (all.isEmpty()) {
             screen.body(Component.text(style.text(REPORT_ANSWERS_NONE), NamedTextColor.GRAY));
         }
@@ -54,11 +52,11 @@ public final class TextAnswersScreen {
             TextAnswer answer = all.get(i);
             // Component.text keeps player input literal, so tags typed by players never render.
             Component line = Component.text("• ", NamedTextColor.GRAY)
-                    .append(Component.text(answer.text(), NamedTextColor.WHITE));
-            String name = showNames ? report.playerNames().get(answer.player()) : null;
+                    .append(Component.text(PlayerText.forDisplay(answer.text()), NamedTextColor.WHITE));
+            String name = report.authorOf(answer);
             if (name != null) {
                 line = line.append(Component.text(style.text(REPORT_ANSWERS_BY,
-                        MessageContainer.value("name", name)), NamedTextColor.GRAY));
+                        v("name", name)), NamedTextColor.GRAY));
             }
             screen.body(line);
         }
@@ -74,17 +72,5 @@ public final class TextAnswersScreen {
         }
         screen.button(back);
         return screen.columns(2).build();
-    }
-
-    /**
-     * Submission order could be matched against who was online, so anonymous answers are mixed.
-     * The seed depends only on this report, so every page of it sees the same order and paging
-     * never skips or repeats an answer.
-     */
-    private static List<TextAnswer> shuffled(SurveyReport report, String questionKey, List<TextAnswer> texts) {
-        List<TextAnswer> mixed = new ArrayList<>(texts);
-        long seed = Objects.hash(report.survey().id(), questionKey, texts.size(), report.participants());
-        Collections.shuffle(mixed, new Random(seed));
-        return mixed;
     }
 }

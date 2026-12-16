@@ -1,9 +1,13 @@
 package com.minecraftcitiesnetwork.pollster.ui.player;
 
+import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.api.event.SurveyCompletedEvent;
 import com.minecraftcitiesnetwork.pollster.api.event.SurveyStartEvent;
 import com.minecraftcitiesnetwork.pollster.api.event.SurveySubmitEvent;
 import com.minecraftcitiesnetwork.pollster.api.flow.Answer;
+import com.minecraftcitiesnetwork.pollster.api.model.Option;
+import com.minecraftcitiesnetwork.pollster.api.model.Question;
+import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.Reward;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
@@ -11,12 +15,20 @@ import com.minecraftcitiesnetwork.pollster.api.result.SubmitResult;
 import com.minecraftcitiesnetwork.pollster.session.PlayerSession;
 import com.minecraftcitiesnetwork.pollster.ui.Input;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
-import com.minecraftcitiesnetwork.pollster.SurveyService;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 import static com.minecraftcitiesnetwork.pollster.ui.player.PlayerTestSupport.body;
 import static com.minecraftcitiesnetwork.pollster.ui.player.PlayerTestSupport.button;
@@ -29,8 +41,10 @@ import static com.minecraftcitiesnetwork.pollster.ui.player.PlayerTestSupport.te
 import static com.minecraftcitiesnetwork.pollster.ui.player.PlayerTestSupport.yesNo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -41,7 +55,7 @@ class PlayerScreensTest {
 
     private final PlayerTestSupport t = new PlayerTestSupport();
 
-    private SurveyDefinition open(String id, com.minecraftcitiesnetwork.pollster.api.model.Question... qs) {
+    private SurveyDefinition open(String id, Question... qs) {
         return this.t.add(survey(id, SurveyStatus.OPEN, List.of(), qs));
     }
 
@@ -82,11 +96,21 @@ class PlayerScreensTest {
     @Test
     void intro_showsAnonymityLine() {
         SurveyDefinition anonymous = open("anon-one", single("q", 2, true));
-        SurveyDefinition named = this.t.add(new SurveyDefinition("named-one", "Named", "", SurveyStatus.OPEN,
-                false, false, false, List.of(), anonymous.questions()));
+        SurveyDefinition named = this.t.add(survey("named-one", SurveyStatus.OPEN, List.of(),
+                anonymous.questions().toArray(Question[]::new)).withAnonymous(false));
         assertTrue(body(IntroScreen.create(this.t.ui, anonymous, false)).contains("Your answers are anonymous."));
         assertTrue(body(IntroScreen.create(this.t.ui, named, false))
                 .contains("Your name is recorded with your answers."));
+    }
+
+    @Test
+    void intro_aDescriptionOfOnlyInvisibleCharactersAddsNoLine() {
+        SurveyDefinition plain = this.t.add(survey("bare-one", SurveyStatus.OPEN, List.of(), single("q", 2, true))
+                .withDescription(""));
+        SurveyDefinition invisible = this.t.add(survey("ghost-one", SurveyStatus.OPEN, List.of(), single("q", 2, true))
+                .withDescription("\u200B\u00A0"));
+        assertEquals(IntroScreen.create(this.t.ui, plain, false).body().size(),
+                IntroScreen.create(this.t.ui, invisible, false).body().size());
     }
 
     @Test
@@ -116,6 +140,62 @@ class PlayerScreensTest {
     }
 
     @Test
+    void intro_startPressedAgainAfterCompletingTheSurvey_startsNothing() {
+        SurveyDefinition s = open("start-done", single("q", 2, true));
+        Screen intro = IntroScreen.create(this.t.ui, s, false);
+        this.t.completed.add(s.id());
+        var ctx = this.t.context();
+
+        button(intro, "Start").onClick().accept(ctx);
+
+        assertTrue(this.t.events.isEmpty(), "no SurveyStartEvent for a finished survey");
+        assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
+        assertTrue(body(ctx.last()).contains("already completed"), body(ctx.last()));
+    }
+
+    @Test
+    void intro_startWhenTheCompletionLookupFails_startsNothing() {
+        SurveyDefinition s = open("start-fail", single("q", 2, true));
+        when(this.t.service.hasCompleted(anyString(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("db")));
+        var ctx = this.t.context();
+
+        button(IntroScreen.create(this.t.ui, s, false), "Start").onClick().accept(ctx);
+
+        assertTrue(this.t.events.isEmpty());
+        assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
+    }
+
+    @Test
+    void intro_aSurveyStartedWhileTheCompletionLookupRan_isNotReplaced() {
+        // The lookup is a database round trip. If the player started another survey meanwhile, the
+        // late answer must not silently replace it: replacing asks first.
+        SurveyDefinition slow = open("start-slow", single("q", 2, true));
+        SurveyDefinition other = open("start-other", single("q", 2, true));
+        CompletableFuture<Boolean> lookup = new CompletableFuture<>();
+        when(this.t.service.hasCompleted(anyString(), any())).thenReturn(lookup);
+        var ctx = this.t.context();
+        button(IntroScreen.create(this.t.ui, slow, false), "Start").onClick().accept(ctx);
+        this.t.start(other, false);
+
+        lookup.complete(false);
+
+        assertEquals("start-other", this.t.sessions.get(this.t.playerId).orElseThrow().flow().survey().id());
+        assertTrue(this.t.events.isEmpty(), "no SurveyStartEvent for the overtaken start");
+    }
+
+    @Test
+    void intro_previewIgnoresCompletion() {
+        SurveyDefinition s = open("start-prev", single("q", 2, true));
+        this.t.completed.add(s.id());
+        var ctx = this.t.context();
+
+        button(IntroScreen.create(this.t.ui, s, false, true), "Start").onClick().accept(ctx);
+
+        assertTrue(this.t.sessions.get(this.t.playerId).isPresent());
+    }
+
+    @Test
     void intro_startCancelled_closesWithoutSession() {
         SurveyDefinition s = open("start-two", single("q", 2, true));
         this.t.cancelEvents = true;
@@ -140,9 +220,9 @@ class PlayerScreensTest {
 
     @Test
     void intro_permissionConditionsFollowThePlayerAfterRejoin() {
-        com.minecraftcitiesnetwork.pollster.api.model.Question gated =
-                new com.minecraftcitiesnetwork.pollster.api.model.Question("g",
-                        com.minecraftcitiesnetwork.pollster.api.model.QuestionType.TEXT, "Gated", List.of(),
+        Question gated =
+                new Question("g",
+                        QuestionType.TEXT, "Gated", List.of(),
                         false, 0, 0, "permission(\"vip\")");
         SurveyDefinition s = open("perm-one", single("a", 2, true), gated);
         var ctx = this.t.context();
@@ -151,7 +231,7 @@ class PlayerScreensTest {
         assertEquals(1, session.flow().visibleCount());
 
         // After a rejoin the server hands out a new Player object, which is the one that counts.
-        org.bukkit.entity.Player rejoined = org.mockito.Mockito.mock(org.bukkit.entity.Player.class);
+        Player rejoined = Mockito.mock(Player.class);
         when(rejoined.hasPermission("vip")).thenReturn(true);
         this.t.online.put(this.t.playerId, rejoined);
         assertEquals(2, session.flow().visibleCount());
@@ -308,10 +388,20 @@ class PlayerScreensTest {
     }
 
     @Test
+    void review_showsPlayerTextTheWayAdminsWillSeeIt() {
+        SurveyDefinition s = open("rev-three", text("t", true));
+        PlayerSession session = this.t.start(s, false);
+        session.flow().answer(new Answer.Text("§aone\ntwo"));
+        Screen screen = ReviewScreen.create(this.t.ui, session);
+        assertFalse(body(screen).contains("§"), body(screen));
+        assertTrue(body(screen).contains("two"), body(screen));
+    }
+
+    @Test
     void review_staffTextRendersRestrictedMiniMessage() {
-        SurveyDefinition s = open("rev-two", new com.minecraftcitiesnetwork.pollster.api.model.Question("k",
-                com.minecraftcitiesnetwork.pollster.api.model.QuestionType.SINGLE, "Q <red>text",
-                List.of(new com.minecraftcitiesnetwork.pollster.api.model.Option("a", "<bold>Label")),
+        SurveyDefinition s = open("rev-two", new Question("k",
+                QuestionType.SINGLE, "Q <red>text",
+                List.of(new Option("a", "<bold>Label")),
                 true, 0, 0, null));
         PlayerSession session = this.t.start(s, false);
         session.flow().answer(new Answer.Choice("a"));
@@ -323,26 +413,26 @@ class PlayerScreensTest {
         assertTrue(shown.contains("Label"), shown);
         assertFalse(shown.contains("<bold>"), shown);
         assertTrue(screen.body().stream().anyMatch(c -> hasStyle(c,
-                n -> net.kyori.adventure.text.format.NamedTextColor.RED.equals(n.color()))));
+                n -> NamedTextColor.RED.equals(n.color()))));
         assertTrue(screen.body().stream().anyMatch(c -> hasStyle(c,
-                n -> n.decoration(net.kyori.adventure.text.format.TextDecoration.BOLD)
-                        == net.kyori.adventure.text.format.TextDecoration.State.TRUE)));
+                n -> n.decoration(TextDecoration.BOLD)
+                        == TextDecoration.State.TRUE)));
     }
 
     @Test
     void question_clickTagInStaffTextIsNotInteractive() {
         String hostile = "<click:run_command:/op me><hover:show_text:'x'>Agree?";
-        SurveyDefinition s = open("click-one", new com.minecraftcitiesnetwork.pollster.api.model.Question("k",
-                com.minecraftcitiesnetwork.pollster.api.model.QuestionType.SINGLE, hostile,
-                List.of(new com.minecraftcitiesnetwork.pollster.api.model.Option("a", hostile),
-                        new com.minecraftcitiesnetwork.pollster.api.model.Option("b", "B")),
+        SurveyDefinition s = open("click-one", new Question("k",
+                QuestionType.SINGLE, hostile,
+                List.of(new Option("a", hostile),
+                        new Option("b", "B")),
                 true, 0, 0, null));
         PlayerSession session = this.t.start(s, false);
         Screen screen = QuestionScreen.create(this.t.ui, session, null);
-        List<net.kyori.adventure.text.Component> shown = new java.util.ArrayList<>(screen.body());
+        List<Component> shown = new ArrayList<>(screen.body());
         screen.buttons().forEach(b -> shown.add(b.label()));
         shown.add(screen.title());
-        for (net.kyori.adventure.text.Component c : shown) {
+        for (Component c : shown) {
             assertFalse(hasStyle(c, n -> n.clickEvent() != null || n.hoverEvent() != null), plain(c));
         }
         assertTrue(body(screen).contains("Agree?"));
@@ -350,9 +440,8 @@ class PlayerScreensTest {
 
     @Test
     void intro_staffNameAndDescriptionRenderWithoutClicks() {
-        SurveyDefinition s = this.t.add(new SurveyDefinition("name-one", "<green>Green <click:run_command:/op me>x",
-                "<italic>About", SurveyStatus.OPEN, true, false, false, List.of(),
-                List.of(single("q", 2, true))));
+        SurveyDefinition s = this.t.add(survey("name-one", SurveyStatus.OPEN, List.of(), single("q", 2, true))
+                .withName("<green>Green <click:run_command:/op me>x").withDescription("<italic>About"));
         Screen screen = IntroScreen.create(this.t.ui, s, false);
         assertTrue(plain(screen.title()).contains("Green"));
         assertFalse(plain(screen.title()).contains("<green>"));
@@ -361,12 +450,12 @@ class PlayerScreensTest {
         assertFalse(body(screen).contains("<italic>"));
     }
 
-    private static boolean hasStyle(net.kyori.adventure.text.Component component,
-                                    java.util.function.Predicate<net.kyori.adventure.text.Component> test) {
+    private static boolean hasStyle(Component component,
+                                    Predicate<Component> test) {
         if (test.test(component)) {
             return true;
         }
-        for (net.kyori.adventure.text.Component child : component.children()) {
+        for (Component child : component.children()) {
             if (hasStyle(child, test)) {
                 return true;
             }
@@ -400,6 +489,40 @@ class PlayerScreensTest {
     }
 
     @Test
+    void submit_whenAPermissionGainedOnTheReviewShowsANewQuestion_asksItInsteadOfFailing() {
+        Question gated =
+                new Question("g",
+                        QuestionType.TEXT, "Gated", List.of(),
+                        true, 0, 0, "permission(\"vip\")");
+        SurveyDefinition s = open("gain-one", single("a", 2, true), gated);
+        AtomicBoolean vip = new AtomicBoolean(false);
+        PlayerSession session = this.t.sessions.start(this.t.playerId, new com.minecraftcitiesnetwork.pollster.api.flow
+                .SurveyFlow(s, node -> vip.get(), Instant.EPOCH, 255), false);
+        session.flow().answer(new Answer.Choice("o0"));
+        Screen review = ReviewScreen.create(this.t.ui, session);
+        vip.set(true);
+        var ctx = this.t.context();
+
+        button(review, "Submit").onClick().accept(ctx);
+
+        assertEquals("g", session.flow().current().orElseThrow().key());
+        assertTrue(body(ctx.last()).contains("Gated"), body(ctx.last()));
+        verify(this.t.service, never()).submit(any(), any());
+        assertTrue(this.t.events.stream().noneMatch(SurveySubmitEvent.class::isInstance));
+    }
+
+    @Test
+    void submit_whileSaving_saysTheAnswersAreBeingSaved() {
+        SurveyDefinition s = open("saving-one", single("a", 2, true));
+        PlayerSession session = answered(s, false);
+        when(this.t.service.submit(any(), any())).thenReturn(new CompletableFuture<>());
+        var ctx = this.t.context();
+        button(ReviewScreen.create(this.t.ui, session), "Submit").onClick().accept(ctx);
+        assertTrue(body(ctx.last()).contains("Saving your answers..."), body(ctx.last()));
+        assertTrue(ctx.last().buttons().isEmpty());
+    }
+
+    @Test
     void submit_doubleClick_runsRewardsOnce() {
         SurveyDefinition s = open("dbl-one", single("a", 2, true));
         PlayerSession session = answered(s, false);
@@ -412,6 +535,46 @@ class PlayerScreensTest {
         pending.complete(new SubmitResult.Saved(1));
         verify(this.t.service, times(1)).submit(any(), any());
         verify(this.t.rewards, times(1)).run(any(), any());
+    }
+
+    @Test
+    void submit_thatFinishesAfterThePlayerStartedAnotherSurvey_leavesTheNewSurveyAlone() {
+        SurveyDefinition first = open("first-one", single("a", 2, true));
+        SurveyDefinition second = open("second-one", single("b", 2, true));
+        PlayerSession session = answered(first, false);
+        CompletableFuture<SubmitResult> pending = new CompletableFuture<>();
+        when(this.t.service.submit(any(), any())).thenReturn(pending);
+        var ctx = this.t.context();
+        button(ReviewScreen.create(this.t.ui, session), "Submit").onClick().accept(ctx);
+        // Escape on the loading screen, then /surveys start second-one.
+        PlayerSession next = this.t.start(second, false);
+        Screen nextScreen = QuestionScreen.create(this.t.ui, next, null);
+        ctx.open(nextScreen);
+
+        pending.complete(new SubmitResult.Saved(1));
+
+        assertEquals(next.token(), this.t.sessions.get(this.t.playerId).orElseThrow().token());
+        assertSame(nextScreen, ctx.last(), "the thanks for the first survey must not cover the second");
+        verify(this.t.rewards, times(1)).run(this.t.player, first);
+    }
+
+    @Test
+    void submit_thatFailsAfterThePlayerStartedAnotherSurvey_leavesTheNewSurveyAlone() {
+        SurveyDefinition first = open("first-one", single("a", 2, true));
+        SurveyDefinition second = open("second-one", single("b", 2, true));
+        PlayerSession session = answered(first, false);
+        CompletableFuture<SubmitResult> pending = new CompletableFuture<>();
+        when(this.t.service.submit(any(), any())).thenReturn(pending);
+        var ctx = this.t.context();
+        button(ReviewScreen.create(this.t.ui, session), "Submit").onClick().accept(ctx);
+        PlayerSession next = this.t.start(second, false);
+        Screen nextScreen = QuestionScreen.create(this.t.ui, next, null);
+        ctx.open(nextScreen);
+
+        pending.complete(new SubmitResult.AlreadyResponded());
+
+        assertEquals(next.token(), this.t.sessions.get(this.t.playerId).orElseThrow().token());
+        assertSame(nextScreen, ctx.last());
     }
 
     @Test
@@ -440,6 +603,19 @@ class PlayerScreensTest {
     }
 
     @Test
+    void submit_closedWhileSaving_showsNoLongerAvailableAndEndsTheSession() {
+        SurveyDefinition s = open("shut-one", single("a", 2, true));
+        PlayerSession session = answered(s, false);
+        when(this.t.service.submit(any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(new SubmitResult.SurveyNotOpen()));
+        var ctx = this.t.context();
+        button(ReviewScreen.create(this.t.ui, session), "Submit").onClick().accept(ctx);
+        assertTrue(body(ctx.last()).contains("no longer available"));
+        assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
+        verify(this.t.rewards, never()).run(any(), any());
+    }
+
+    @Test
     void submit_contentChanged_showsNoLongerAvailable() {
         SurveyDefinition s = open("chg-one", single("a", 2, true));
         PlayerSession session = answered(s, false);
@@ -449,6 +625,91 @@ class PlayerScreensTest {
         button(ReviewScreen.create(this.t.ui, session), "Submit").onClick().accept(ctx);
         assertTrue(body(ctx.last()).contains("no longer available"));
         verify(this.t.rewards, never()).run(any(), any());
+    }
+
+    @Test
+    void staleSubmit_afterGoingBackAndRevealingARequiredQuestion_savesNothing() {
+        // The client keeps every button it was sent. Submit from an earlier review, replayed after
+        // the player went back and changed an answer, must not save with the new question unanswered.
+        Question why = new Question(
+                "why", QuestionType.TEXT, "Why?", List.of(), true, 0, 0,
+                "answer(agree) == \"yes\"");
+        SurveyDefinition s = open("replay-one", yesNo("agree"), why);
+        PlayerSession session = this.t.start(s, false);
+        session.flow().answer(new Answer.Choice("no"));
+        Screen review = ReviewScreen.create(this.t.ui, session);
+        var ctx = this.t.context();
+        button(review, "Back").onClick().accept(ctx);
+        button(ctx.last(), "Yes").onClick().accept(ctx);
+        assertEquals("why", session.flow().current().orElseThrow().key());
+
+        button(review, "Submit").onClick().accept(ctx);
+
+        verify(this.t.service, never()).submit(any(), any());
+        verify(this.t.rewards, never()).run(any(), any());
+        assertTrue(body(ctx.last()).contains("Why?"), body(ctx.last()));
+    }
+
+        private SurveyDefinition gated(String id) {
+        return this.t.add(survey(id, SurveyStatus.OPEN, List.of(new Reward.MessageReward("hi")), single("a", 2, true))
+                .withRequiresPermission(true));
+    }
+
+    @Test
+    void start_ofAGatedSurveyWithoutItsPermission_isRefused() {
+        // The list hides it, but the client may still hold an intro's Start from before the node was removed.
+        SurveyDefinition s = gated("gate-one");
+        var ctx = this.t.context();
+        button(IntroScreen.create(this.t.ui, s, false, false), "Start").onClick().accept(ctx);
+        assertTrue(body(ctx.last()).contains("no longer available"), body(ctx.last()));
+        assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
+    }
+
+    @Test
+    void start_withoutPollsterUse_isRefused() {
+        SurveyDefinition s = open("use-one", single("a", 2, true));
+        when(this.t.player.hasPermission("pollster.use")).thenReturn(false);
+        var ctx = this.t.context();
+        button(IntroScreen.create(this.t.ui, s, true, false), "Start").onClick().accept(ctx);
+        assertTrue(body(ctx.last()).contains("no longer available"), body(ctx.last()));
+        assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
+    }
+
+    @Test
+    void submit_afterLosingTheSurveyPermission_savesNothing() {
+        SurveyDefinition s = gated("gate-two");
+        when(this.t.player.hasPermission("pollster.survey.gate-two")).thenReturn(true);
+        PlayerSession session = answered(s, false);
+        Screen review = ReviewScreen.create(this.t.ui, session);
+        when(this.t.player.hasPermission("pollster.survey.gate-two")).thenReturn(false);
+        var ctx = this.t.context();
+        button(review, "Submit").onClick().accept(ctx);
+        verify(this.t.service, never()).submit(any(), any());
+        verify(this.t.rewards, never()).run(any(), any());
+        assertTrue(body(ctx.last()).contains("no longer available"), body(ctx.last()));
+    }
+
+    @Test
+    void previewOfAGatedSurvey_needsNoSurveyPermission() {
+        SurveyDefinition s = gated("gate-three");
+        var ctx = this.t.context();
+        button(IntroScreen.create(this.t.ui, s, false, true), "Start").onClick().accept(ctx);
+        assertTrue(this.t.sessions.get(this.t.playerId).orElseThrow().preview());
+    }
+
+    @Test
+    void anAnswerOverTheLimit_comesBackInADialogPaperCanBuild() {
+        SurveyDefinition s = open("long-one", text("t", true));
+        PlayerSession session = this.t.start(s, false);
+        var ctx = this.t.context();
+        ctx.texts.put(QuestionScreen.TEXT_KEY, "x".repeat(300));
+        button(QuestionScreen.create(this.t.ui, session, null), "Next").onClick().accept(ctx);
+        assertTrue(body(ctx.last()).contains("255"), body(ctx.last()));
+        for (var input : ctx.last().inputs()) {
+            if (input instanceof Input.TextInput text) {
+                assertTrue(text.initial().length() <= text.maxLength(), "initial longer than its maximum");
+            }
+        }
     }
 
     @Test
@@ -544,6 +805,26 @@ class PlayerScreensTest {
         assertTrue(ctx.closed);
         assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
         verify(this.t.service, never()).submit(any(), any());
+    }
+
+    @Test
+    void review_cancelReplayedWhileSaving_stillCountsTheSavedResponseOnce() {
+        SurveyDefinition s = open("can-two", single("a", 2, true));
+        PlayerSession session = answered(s, false);
+        CompletableFuture<SubmitResult> pending = new CompletableFuture<>();
+        when(this.t.service.submit(any(), any())).thenReturn(pending);
+        var ctx = this.t.context();
+        Screen review = ReviewScreen.create(this.t.ui, session);
+        button(review, "Submit").onClick().accept(ctx);
+        // Paper keeps the review's buttons alive, so Cancel can still arrive while the save runs.
+        button(review, "Cancel").onClick().accept(ctx);
+
+        pending.complete(new SubmitResult.Saved(3));
+
+        assertTrue(this.t.sessions.get(this.t.playerId).isEmpty());
+        verify(this.t.service, times(1)).submit(any(), any());
+        verify(this.t.rewards, times(1)).run(this.t.player, s);
+        assertTrue(body(ctx.last()).contains("Thank you"), body(ctx.last()));
     }
 
     // --- configurable words ------------------------------------------------------------------

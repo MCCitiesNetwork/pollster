@@ -11,7 +11,8 @@ import java.util.List;
 public final class PollsterMigrator extends SchemaMigrator {
 
     public static final List<MigrationStep> STEPS = List.of(
-            new MigrationStep(1, "initial schema", "V1__initial_schema.sql"));
+            new MigrationStep(1, "initial schema", "V1__initial_schema.sql"),
+            new MigrationStep(2, "responses by player", "V2__responses_by_player.sql"));
 
     public static final Path BASE_DIR = Path.of("sql/migrations");
 

@@ -2,14 +2,15 @@ package com.minecraftcitiesnetwork.pollster.ui.player;
 
 import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
 import com.minecraftcitiesnetwork.pollster.config.MessageKeys;
 import com.minecraftcitiesnetwork.pollster.session.PlayerSession;
+import com.minecraftcitiesnetwork.pollster.ui.Button;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
 import com.minecraftcitiesnetwork.pollster.ui.ScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.Screens;
 import com.minecraftcitiesnetwork.pollster.ui.StaffText;
 import net.kyori.adventure.text.Component;
+import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -33,19 +34,40 @@ final class PlayerScreens {
         return ui.messages().plaintextMessageFor(key);
     }
 
-    static @NotNull Screen unavailable(@NotNull PlayerUi ui) {
-        return Screens.error(ui.style(), ui.messages().messageFor(MessageKeys.SURVEY_UNAVAILABLE), List.of(),
-                ScreenContext::close);
+    /** The Close button: shuts the dialog and does nothing else. */
+    static @NotNull Button close(@NotNull PlayerUi ui) {
+        return Button.of(ui.style().secondary(word(ui, MessageKeys.SURVEY_BUTTON_CLOSE)), ScreenContext::close);
     }
 
-    /** A previewed survey only has to still exist; a real one must also be OPEN with an unchanged file. */
-    static boolean available(@NotNull PlayerUi ui, @NotNull String surveyId, boolean preview) {
-        Optional<SurveyDefinition> survey = ui.service().survey(surveyId);
-        if (survey.isEmpty()) {
-            return false;
-        }
-        return preview || (survey.get().status() == SurveyStatus.OPEN
-                && ui.service().lock(surveyId) == SurveyService.SurveyLock.OK);
+    static @NotNull Screen unavailable(@NotNull PlayerUi ui) {
+        return closingError(ui, MessageKeys.SURVEY_UNAVAILABLE);
+    }
+
+    /** Turns the player away from a survey they can no longer take: the error sound, then why. */
+    static void refuse(@NotNull PlayerUi ui, @NotNull ScreenContext ctx) {
+        refuse(ui, ctx, MessageKeys.SURVEY_UNAVAILABLE);
+    }
+
+    /** Turns the player away with the message under {@code key}, whose only button closes the dialog. */
+    static void refuse(@NotNull PlayerUi ui, @NotNull ScreenContext ctx, @NotNull String key) {
+        ui.sounds().error(ctx.player());
+        ctx.open(closingError(ui, key));
+    }
+
+    /** An error with the message under {@code key}, whose only button closes the dialog. */
+    static @NotNull Screen closingError(@NotNull PlayerUi ui, @NotNull String key) {
+        return Screens.error(ui.style(), ui.messages().messageFor(key), List.of(), ScreenContext::close);
+    }
+
+    /**
+     * The survey as it is now, if the player may still go on with it. A previewed survey only has
+     * to still exist; a real one must also be OPEN with an unchanged file, and the player must
+     * still be allowed to take it.
+     */
+    static @NotNull Optional<SurveyDefinition> available(@NotNull PlayerUi ui, @NotNull Player player,
+                                                         @NotNull String surveyId, boolean preview) {
+        return ui.service().survey(surveyId)
+                .filter(survey -> preview || SurveyService.takeable(ui.service(), player, survey));
     }
 
     /**
@@ -56,9 +78,8 @@ final class PlayerScreens {
                         @NotNull Runnable action) {
         UUID id = ctx.player().getUniqueId();
         if (!ui.sessions().isCurrent(id, session.token())
-                || !available(ui, session.flow().survey().id(), session.preview())) {
-            ui.sounds().error(ctx.player());
-            ctx.open(unavailable(ui));
+                || available(ui, ctx.player(), session.flow().survey().id(), session.preview()).isEmpty()) {
+            refuse(ui, ctx);
             return;
         }
         ui.sessions().touch(id, ui.sessions().now());

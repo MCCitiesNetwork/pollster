@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,5 +42,14 @@ class MessagesConfigTest {
         String text = PlainTextComponentSerializer.plainText()
                 .serialize(messages.messageFor(MessageKeys.SURVEY_UNAVAILABLE));
         assertEquals(true, text.contains("This survey is no longer available."));
+    }
+
+    @Test
+    void messages_aBlankedMessageGetsItsShippedWordingBack() throws Exception {
+        Files.writeString(this.dir.resolve("messages.yml"), "reminder:\n  message: \"\"\n");
+        Messages messages = ConfigTestSupport.loader(this.dir).loadMessages();
+
+        String text = PlainTextComponentSerializer.plainText().serialize(messages.messageFor(MessageKeys.REMINDER_MESSAGE));
+        assertTrue(text.contains("unfinished survey"), text);
     }
 }

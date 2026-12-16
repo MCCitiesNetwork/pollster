@@ -5,10 +5,10 @@ plugins {
 
 dependencies {
     api(project(":pollster-api"))
-    api("org.mybatis:mybatis:3.5.19")
-    implementation("org.mariadb.jdbc:mariadb-java-client:3.5.6")
-    implementation("com.minecraftcitiesnetwork:plugin-infrastructure:1.0.0-SNAPSHOT")
+    api(libs.mybatis)
+    implementation(libs.mariadb.client)
+    implementation(libs.plugin.infrastructure)
 
-    testImplementation("org.testcontainers:testcontainers-mariadb:2.0.1")
-    testImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.2")
+    testImplementation(libs.testcontainers.mariadb)
+    testImplementation(libs.testcontainers.junit.jupiter)
 }

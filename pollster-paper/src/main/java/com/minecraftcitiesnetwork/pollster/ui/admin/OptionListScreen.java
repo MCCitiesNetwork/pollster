@@ -4,7 +4,7 @@ import com.minecraftcitiesnetwork.pollster.api.model.Option;
 import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyIds;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
+import com.minecraftcitiesnetwork.pollster.api.validation.ValidationProblem.Code;
 import com.minecraftcitiesnetwork.pollster.ui.Button;
 import com.minecraftcitiesnetwork.pollster.ui.Input;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
@@ -16,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static com.minecraftcitiesnetwork.pollster.config.MessageKeys.*;
@@ -34,19 +35,12 @@ public final class OptionListScreen {
     private OptionListScreen() {
     }
 
-    public static @NotNull Screen create(@NotNull AdminUi ui, @NotNull SurveyDefinition s, @NotNull Question q) {
-        String originalKey = s.question(q.key()).isPresent() ? q.key() : null;
-        return create(ui, s, originalKey, q, null);
-    }
-
     public static @NotNull Screen create(@NotNull AdminUi ui, @NotNull SurveyDefinition s,
                                          @Nullable String originalKey, @NotNull Question q,
                                          @Nullable Component error) {
-        boolean draft = s.status() == SurveyStatus.DRAFT;
-        Screen.Builder b = Screen.builder(ui.style().title(t(ui, EDITOR_OPTIONS_TITLE, v("text", AdminSupport.truncate(q.text(), 30)))));
-        if (error != null) {
-            b.body(error);
-        }
+        boolean draft = s.status().contentEditable();
+        Screen.Builder b = AdminSupport.screen(ui, t(ui, EDITOR_OPTIONS_TITLE, v("text", AdminSupport.staffLine(q.text(), 30))));
+        b.bodyIfPresent(error);
         if (draft) {
             b.body(Component.text(t(ui, EDITOR_OPTIONS_HINT), NamedTextColor.GRAY));
         }
@@ -55,11 +49,10 @@ public final class OptionListScreen {
             int index = i;
             Option option = options.get(i);
             if (!draft) {
-                b.body(Component.text(t(ui, EDITOR_COMMON_BULLET, v("key", option.key()), v("label", option.label())),
-                        NamedTextColor.GRAY));
+                b.body(AdminSupport.optionBullet(ui, option));
                 continue;
             }
-            b.button(Button.of(ui.style().edit(AdminSupport.truncate(option.key() + ": " + option.label(), 28)),
+            b.button(Button.of(ui.style().edit(AdminSupport.staffLine(option.key() + ": " + option.label(), 28)),
                     ctx -> ctx.open(editOption(ui, s, originalKey, q, index, null))));
             b.button(AdminSupport.narrow(ui.style().edit("▲"),
                     ctx -> ctx.open(create(ui, s, originalKey, swap(q, index, index - 1), null))));
@@ -78,7 +71,7 @@ public final class OptionListScreen {
                     originalKey, q, e -> ctx.open(create(ui, s, originalKey, q, e)),
                     fresh -> ctx.open(QuestionListScreen.create(ui, fresh)))));
         }
-        b.button(Button.of(ui.style().secondary(t(ui, EDITOR_COMMON_BACK)),
+        b.button(Button.of(ui.style().back(),
                 ctx -> ctx.open(QuestionEditScreen.create(ui, s, originalKey, q, null))));
         return b.columns(4).build();
     }
@@ -97,16 +90,14 @@ public final class OptionListScreen {
     private static Screen editOption(AdminUi ui, SurveyDefinition s, @Nullable String originalKey, Question q,
                                      int index, @Nullable Component error) {
         Option current = index < 0 ? new Option("", "") : q.options().get(index);
-        Screen.Builder b = Screen.builder(ui.style().title(t(ui, index < 0 ? EDITOR_OPTIONS_ADD : EDITOR_OPTIONS_EDIT_TITLE)));
-        if (error != null) {
-            b.body(error);
-        }
-        return b.input(new Input.TextInput("key", Component.text(t(ui, EDITOR_OPTIONS_KEY_INPUT)), current.key(),
+        return AdminSupport.screen(ui, t(ui, index < 0 ? EDITOR_OPTIONS_ADD : EDITOR_OPTIONS_EDIT_TITLE))
+                .bodyIfPresent(error)
+                .input(new Input.TextInput("key", Component.text(t(ui, EDITOR_OPTIONS_KEY_INPUT)), current.key(),
                         SurveyIds.MAX_LENGTH, false))
                 .input(new Input.TextInput("label", Component.text(t(ui, EDITOR_OPTIONS_LABEL_INPUT)), current.label(), LABEL_MAX, false))
                 .button(Button.of(ui.style().primary(t(ui, EDITOR_COMMON_SAVE)), ctx -> {
-                    String label = ctx.text("label") == null ? "" : ctx.text("label").strip();
-                    String key = ctx.text("key") == null ? "" : ctx.text("key").strip();
+                    String label = ctx.strippedText("label");
+                    String key = ctx.strippedText("key");
                     if (label.isEmpty()) {
                         ctx.open(editOption(ui, s, originalKey, q, index, ui.style().error(t(ui, EDITOR_OPTIONS_LABEL_REQUIRED))));
                         return;
@@ -115,14 +106,14 @@ public final class OptionListScreen {
                         key = SurveyIds.slugify(label);
                     }
                     if (!SurveyIds.isValidKey(key)) {
-                        ctx.open(editOption(ui, s, originalKey, q, index, ui.style()
-                                .error(t(ui, EDITOR_OPTIONS_KEY_INVALID))));
+                        ctx.open(editOption(ui, s, originalKey, q, index,
+                                AdminSupport.problemError(ui, Code.OPTION_KEY_INVALID, Map.of("option", key))));
                         return;
                     }
                     for (int i = 0; i < q.options().size(); i++) {
                         if (i != index && q.options().get(i).key().equals(key)) {
                             ctx.open(editOption(ui, s, originalKey, q, index,
-                                    ui.style().error(t(ui, EDITOR_OPTIONS_KEY_TAKEN, v("key", key)))));
+                                    AdminSupport.problemError(ui, Code.OPTION_KEY_DUPLICATE, Map.of("option", key))));
                             return;
                         }
                     }
@@ -135,21 +126,19 @@ public final class OptionListScreen {
                     }
                     ctx.open(create(ui, s, originalKey, QuestionEdits.withOptions(q, options), null));
                 }))
-                .button(Button.of(ui.style().secondary(ui.style().word(UI_BUTTON_CANCEL)), ctx -> ctx.open(create(ui, s, originalKey, q, null))))
+                .button(Button.of(ui.style().cancel(), ctx -> ctx.open(create(ui, s, originalKey, q, null))))
                 .columns(2)
                 .build();
     }
 
     private static Screen bulkAdd(AdminUi ui, SurveyDefinition s, @Nullable String originalKey, Question q,
                                   @Nullable Component error) {
-        Screen.Builder b = Screen.builder(ui.style().title(t(ui, EDITOR_OPTIONS_BULK_TITLE)));
-        b.body(Component.text(t(ui, EDITOR_OPTIONS_BULK_HINT), NamedTextColor.GRAY));
-        if (error != null) {
-            b.body(error);
-        }
-        return b.input(new Input.TextInput("options", Component.text(t(ui, EDITOR_LABEL_OPTIONS)), "", BULK_MAX, true))
+        return AdminSupport.screen(ui, t(ui, EDITOR_OPTIONS_BULK_TITLE))
+                .body(Component.text(t(ui, EDITOR_OPTIONS_BULK_HINT), NamedTextColor.GRAY))
+                .bodyIfPresent(error)
+                .input(new Input.TextInput("options", Component.text(t(ui, EDITOR_LABEL_OPTIONS)), "", BULK_MAX, true))
                 .button(Button.of(ui.style().primary(t(ui, EDITOR_OPTIONS_BULK_SUBMIT)), ctx -> {
-                    List<Option> parsed = QuestionEdits.bulkParse(ctx.text("options") == null ? "" : ctx.text("options"));
+                    List<Option> parsed = QuestionEdits.bulkParse(ctx.strippedText("options"));
                     if (parsed.isEmpty()) {
                         ctx.open(bulkAdd(ui, s, originalKey, q, ui.style().error(t(ui, EDITOR_OPTIONS_BULK_EMPTY))));
                         return;
@@ -163,7 +152,7 @@ public final class OptionListScreen {
                     }
                     ctx.open(create(ui, s, originalKey, QuestionEdits.withOptions(q, options), null));
                 }))
-                .button(Button.of(ui.style().secondary(ui.style().word(UI_BUTTON_CANCEL)), ctx -> ctx.open(create(ui, s, originalKey, q, null))))
+                .button(Button.of(ui.style().cancel(), ctx -> ctx.open(create(ui, s, originalKey, q, null))))
                 .columns(2)
                 .build();
     }

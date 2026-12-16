@@ -9,21 +9,35 @@ type TextQuestion = Extract<SnapshotQuestion, { type: 'TEXT' }>;
 interface Props {
   question: TextQuestion;
   participants: number;
-  anonymous: boolean;
 }
 
-export function TextAnswers({ question, participants, anonymous }: Props) {
+// An anonymous survey's answers arrive without players (parseSnapshot drops them).
+export function TextAnswers({ question, participants }: Props) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
 
+  // Lowercased once when a search starts, not on every keystroke, and not at all for a reader
+  // who never searches.
+  const searching = query.trim() !== '';
+  const searchable = useMemo(
+    () =>
+      searching
+        ? question.answers.map((a) => ({
+            answer: a,
+            text: a.text.toLowerCase(),
+            player: (a.player ?? '').toLowerCase(),
+          }))
+        : null,
+    [searching, question.answers],
+  );
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return question.answers;
-    return question.answers.filter(
-      (a) =>
-        a.text.toLowerCase().includes(needle) || (a.player ?? '').toLowerCase().includes(needle),
-    );
-  }, [query, question.answers]);
+    if (!searchable) return question.answers;
+    return searchable
+      .filter((s) => s.text.includes(needle) || s.player.includes(needle))
+      .map((s) => s.answer);
+  }, [query, question.answers, searchable]);
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
@@ -56,7 +70,7 @@ export function TextAnswers({ question, participants, anonymous }: Props) {
         {visible.map((a, i) => (
           <li key={current * PAGE_SIZE + i}>
             <span className="answer-text">{a.text}</span>
-            {!anonymous && a.player && <span className="answer-player">{a.player}</span>}
+            {a.player && <span className="answer-player">{a.player}</span>}
           </li>
         ))}
       </ul>

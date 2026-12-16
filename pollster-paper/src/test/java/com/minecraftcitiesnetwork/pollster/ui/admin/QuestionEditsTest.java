@@ -126,4 +126,17 @@ class QuestionEditsTest {
         assertEquals("editor.locked", assertInstanceOf(Rejected.class,
                 QuestionEdits.remove(open, "why")).messageKey());
     }
+
+    @Test
+    void bulkParse_skipsLinesAndLabelsOfOnlyInvisibleCharacters() {
+        List<Option> options = QuestionEdits.bulkParse("\u200B\u00A0\nYes\nk: \u00A0");
+        assertEquals(List.of("Yes", "k:"), options.stream().map(Option::label).toList());
+    }
+
+    @Test
+    void bulkParse_dropsInvisibleEdgesFromKeysAndLabels() {
+        List<Option> options = QuestionEdits.bulkParse("\u00A0Alder\u200B\n\u3000birch\u00A0:\u00A0Birch\uFEFF");
+        assertEquals(List.of("Alder", "Birch"), options.stream().map(Option::label).toList());
+        assertEquals("birch", options.get(1).key());
+    }
 }

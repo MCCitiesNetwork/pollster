@@ -4,6 +4,8 @@ import { ThemeToggle } from './ThemeToggle';
 
 interface Props {
   snapshot: Snapshot;
+  /** The paste service's host, when it is not the usual one. */
+  source: string | null;
   onDownload: () => void;
 }
 
@@ -13,7 +15,7 @@ function formatDate(iso: string | null): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
 }
 
-export function Header({ snapshot, onDownload }: Props) {
+export function Header({ snapshot, source, onDownload }: Props) {
   const { survey, totals } = snapshot;
   const opened = formatDate(survey.openedAt);
   const closed = formatDate(survey.closedAt);
@@ -32,6 +34,11 @@ export function Header({ snapshot, onDownload }: Props) {
       {opened && (
         <p className="meta">
           {closed ? `Ran ${opened} to ${closed}` : `Open since ${opened}`}
+        </p>
+      )}
+      {source && (
+        <p className="meta source">
+          Data from {source}, not the usual paste service. Trust these results only if you trust that site.
         </p>
       )}
       <SummaryTiles participants={totals.participants} averageSeconds={totals.averageSeconds} />

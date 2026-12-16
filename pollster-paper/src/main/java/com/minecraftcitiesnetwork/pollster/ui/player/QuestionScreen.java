@@ -54,9 +54,7 @@ public final class QuestionScreen {
         // Every button acts only while the flow is still on the step this screen was built for.
         int step = flow.step();
         Screen.Builder builder = Screen.builder(PlayerScreens.title(ui, flow.survey(), session.preview()));
-        if (error != null) {
-            builder.body(error);
-        }
+        builder.bodyIfPresent(error);
         builder.body(ui.messages().messageFor(MessageKeys.SURVEY_QUESTION_HEADER,
                 MessageContainer.value("position", Integer.toString(flow.position())),
                 MessageContainer.value("total", Integer.toString(flow.visibleCount()))));

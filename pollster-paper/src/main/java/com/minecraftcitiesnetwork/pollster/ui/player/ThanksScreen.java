@@ -3,9 +3,7 @@ package com.minecraftcitiesnetwork.pollster.ui.player;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.config.MessageKeys;
-import com.minecraftcitiesnetwork.pollster.ui.Button;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
-import com.minecraftcitiesnetwork.pollster.ui.ScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.StaffText;
 import org.jetbrains.annotations.NotNull;
 
@@ -26,7 +24,7 @@ public final class ThanksScreen {
         if (preview) {
             builder.body(ui.messages().messageFor(MessageKeys.SURVEY_THANKS_PREVIEW));
         }
-        builder.button(Button.of(ui.style().secondary(PlayerScreens.word(ui, MessageKeys.SURVEY_BUTTON_CLOSE)), ScreenContext::close));
+        builder.button(PlayerScreens.close(ui));
         return builder.build();
     }
 }

@@ -138,7 +138,7 @@ questions:
 | `key` | Stable slug, unique within the survey. Answers are stored by key. |
 | `type` | `TEXT`, `SINGLE`, `MULTIPLE` or `YES_NO`. |
 | `text` | The question as shown, MiniMessage. |
-| `options` | For `SINGLE` and `MULTIPLE`: an ordered list of `{key, label}`. 2 to 50 options. Option keys are unique within the question. |
+| `options` | For `SINGLE` and `MULTIPLE`: an ordered list of `{key, label}`. 2 to 50 options. Option keys are unique within the question. Every option needs a label; a survey name, question text or label made only of spaces, including no-break and zero-width ones, counts as missing, in the file and in the editor alike. |
 | `required` | Default `true`. An optional question has a Skip button. |
 | `min`, `max` | For `MULTIPLE` only. Defaults `1` and the option count. `0 ≤ min ≤ max ≤ options`. A `min` of 0 is allowed only when the question is optional. |
 | `show-if` | Optional condition. The question is shown only when it is true. |
@@ -159,6 +159,15 @@ Rules:
 - Every condition parses.
 - A condition refers only to questions that come before it.
 - A condition compares a question to option keys that exist on that question.
+- `==`, `!=` and `in` are not used on a `MULTIPLE` question, where they are never
+  true; `has` is.
+- Only the keys listed above appear. A misspelt key, such as `anonymus`, refuses
+  the file instead of being ignored.
+- Every value can be read: `true` or `false` (or `yes`/`no`, `on`/`off`) for
+  flags, whole numbers for `min` and `max`, text for text. An unreadable value
+  refuses the file instead of falling back to a default.
+- `options` appear only on `SINGLE` and `MULTIPLE`, and `min`/`max` only on
+  `MULTIPLE`.
 
 ### Lifecycle
 
@@ -220,7 +229,7 @@ value      := STRING | "[" STRING ( "," STRING )* "]"
 | `answer(q) == "a"` | The answer to `q` is option `a`. For `TEXT`, the text equals `a` ignoring case. |
 | `answer(q) != "a"` | The question was answered and the answer is not `a`. |
 | `answer(q) in ["a","b"]` | The answer is one of the listed options. |
-| `answer(q) has "a"` | `MULTIPLE` only: option `a` is among the selections. |
+| `answer(q) has "a"` | `MULTIPLE` only: option `a` is among the selections. `==`, `!=` and `in` are refused on `MULTIPLE`. |
 | `answer(q) answered` | The question was shown and not skipped. (`answered` takes no value.) |
 | `permission("node")` | The player has the permission. |
 
@@ -234,7 +243,11 @@ The parser reports errors with a column number, for example
 
 Rewards run once, on the main thread, after a response is saved. They do not
 run in preview. `{player}` is replaced with the player's name. `{survey}` is
-replaced with the survey name.
+replaced with the survey name. A command that contains `{player}` is skipped,
+with a warning in the log, when the name would change the command: it contains
+whitespace or control characters, or starts with `@`. Offline-mode and proxied
+servers take the name the client sends; Floodgate's prefixed Bedrock names
+(such as `.Steve`) are unaffected.
 
 | Entry | Effect |
 |---|---|
@@ -310,7 +323,9 @@ its answer, with **Submit**, **Back** and **Cancel**.
 Submit saves the whole response in one transaction. Then rewards run, a
 thank-you dialog opens, and the finish sound plays. If the player already
 responded (a race between two submits), they see "You have already completed
-this survey." and no rewards run.
+this survey." and no rewards run. If a permission the player gained while on
+the review now shows a question they were never asked, Submit opens that
+question instead of saving.
 
 ### Leaving partway
 
@@ -457,18 +472,18 @@ after each step, and refuses to start against a schema newer than it knows.
 CREATE TABLE pollster_survey_state (
   survey_id     VARCHAR(48) PRIMARY KEY,
   content_hash  CHAR(64)    NOT NULL,
-  opened_at     TIMESTAMP   NOT NULL,
-  closed_at     TIMESTAMP   NULL
+  opened_at     DATETIME    NOT NULL,
+  closed_at     DATETIME    NULL
 );
 
 CREATE TABLE pollster_responses (
   id            BIGINT AUTO_INCREMENT PRIMARY KEY,
   survey_id     VARCHAR(48) NOT NULL,
   player_uuid   BINARY(16)  NOT NULL,
-  started_at    TIMESTAMP   NOT NULL,
-  submitted_at  TIMESTAMP   NOT NULL,
+  started_at    DATETIME    NOT NULL,
+  submitted_at  DATETIME    NOT NULL,
   UNIQUE KEY uq_response (survey_id, player_uuid),
-  KEY ix_survey (survey_id)
+  KEY ix_player (player_uuid)  -- "which surveys has this player completed", on join and /surveys
 );
 
 CREATE TABLE pollster_answers (
@@ -483,14 +498,22 @@ CREATE TABLE pollster_answers (
 
 CREATE TABLE pollster_player_state (
   player_uuid       BINARY(16) PRIMARY KEY,
-  last_featured_at  TIMESTAMP  NULL
+  last_featured_at  DATETIME   NULL
 );
 ```
+
+Times are `DATETIME` written in UTC: the connection pins its time zone to UTC
+and preserves instants, so a server's own zone never shifts a stored time.
 
 Pollster stores only the player's UUID, never their name. Names for
 non-anonymous reports are looked up by UUID when the report is built, from
 the server's user cache (or a player-directory plugin when one is installed);
 an unknown player shows as a shortened UUID.
+
+An anonymous survey's report drops each text answer's author
+and mixes the answers' order, once, when the report is built. Every reader
+(the report dialog's pages, the published snapshot) then shows the same
+order, and none of them can name an author.
 
 A `MULTIPLE` answer is one row per selected option. A skipped question has
 one row with both `option_key` and `text_value` null. A hidden question has
@@ -534,6 +557,10 @@ thread.
 Sounds are `{ key, volume, pitch }` for `open`, `next`, `error` and `finish`.
 An empty key disables a sound.
 
+A settings value that cannot be read is logged and replaced by its default.
+Flags read the same words as survey files, `true`/`false`, `yes`/`no` or
+`on`/`off`, so a number such as `2` is not taken as true.
+
 A survey file that fails to load is skipped and logged. Bundled config files
 are loaded by guard tests exactly as the plugin loads them.
 
@@ -554,6 +581,14 @@ Incendo Cloud, one record per command.
 
 All permission nodes are declared in `paper-plugin.yml` with descriptions.
 
+Dialog screens carry the permission they need: editor screens `pollster.admin`,
+report screens `pollster.admin.report`. A screen opened from another without a
+permission of its own (a confirm, an error, the loading notice) inherits it. The
+renderer checks it when a screen is shown and again on every click, so a player
+who loses the permission with a dialog open changes nothing, and a player with
+only `pollster.admin.report` who presses the report's Back is told they lack
+permission instead of reaching the editor.
+
 ## API
 
 `pollster-api` exposes a `PollsterApi` service (registered with the services
@@ -573,7 +608,9 @@ events:
 Publishing builds a snapshot from the current results, serialises it with
 Jackson, and uploads it with a `POST` to a bytebin-compatible paste service
 (`publishing.paste-url`). The response's key becomes the link
-`<publishing.viewer-url>/#<key>`.
+`<publishing.viewer-url>/?paste=<paste-url>#<key>`. The link always names the
+paste service, so a viewer built to read from another one still fetches from
+the right place.
 
 ```json
 {
@@ -614,10 +651,12 @@ Jackson, and uploads it with a `POST` to a bytebin-compatible paste service
 }
 ```
 
-For an anonymous survey `player` is always `null` and text answers are
-shuffled. For other surveys `player` is the player's current name, looked up
+For an anonymous survey `player` is always `null` and text answers come in
+the report's mixed order. For other surveys `player` is the player's current name, looked up
 by UUID when the snapshot is built.
-Question text is converted from MiniMessage to plain text.
+Survey names, descriptions, question text and option labels are converted to
+plain text by the same restricted parser the game uses, so a tag the game shows
+literally (hover, click) is literal on the page too.
 
 Publishing failures (network, non-2xx) are reported in chat with the reason.
 
@@ -640,7 +679,11 @@ GitHub Pages by a workflow.
 - Light and dark themes. A Download JSON button.
 
 The paste service URL the viewer fetches from is a build-time setting with a
-default, and can be overridden by a `?paste=` query parameter.
+default, and can be overridden by a `?paste=` query parameter. The parameter
+must be an http(s) address. Since anyone can write such a link, a report
+fetched from a service other than the usual one says which host it came from.
+The built page carries a Content-Security-Policy that allows only its own
+scripts and styles.
 
 ## Testing
 

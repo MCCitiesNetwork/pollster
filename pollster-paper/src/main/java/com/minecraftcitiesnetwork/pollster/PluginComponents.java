@@ -1,8 +1,6 @@
 package com.minecraftcitiesnetwork.pollster;
 
-import com.minecraftcitiesnetwork.pollster.SurveyService.SurveyLock;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
 import com.minecraftcitiesnetwork.pollster.command.PollsterCommand;
 import com.minecraftcitiesnetwork.pollster.command.ReportCommands;
 import com.minecraftcitiesnetwork.pollster.command.SurveysCommand;
@@ -34,7 +32,6 @@ import org.jetbrains.annotations.NotNull;
 
 import java.net.http.HttpClient;
 import java.nio.file.Path;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.Set;
@@ -70,14 +67,14 @@ public final class PluginComponents {
 
     public PluginComponents(@NotNull Plugin plugin, @NotNull Server server, @NotNull Logger log,
                             @NotNull SurveyService service, @NotNull SurveyStore store,
-                            @NotNull RewardRunner rewards, @NotNull Supplier<Settings> settings,
+                            @NotNull SessionRegistry sessions, @NotNull RewardRunner rewards, @NotNull Supplier<Settings> settings,
                             @NotNull Supplier<Messages> messages, @NotNull ExecutorState exec,
                             @NotNull Path dataFolder, @NotNull Supplier<CompletableFuture<LoadReport>> reloader,
                             @NotNull Clock clock) {
         this.service = service;
         this.reloader = reloader;
         this.messages = messages;
-        this.sessions = new SessionRegistry(clock);
+        this.sessions = sessions;
         this.renderer = new DialogRenderer();
         Style style = new Style(messages);
         SoundPlayer sounds = new SoundPlayer(() -> settings.get().sounds());
@@ -88,7 +85,7 @@ public final class PluginComponents {
 
         PasteClient paste = new PasteClient(HttpClient.newHttpClient(), exec.network());
         // File writes for exports block, so they run on virtual threads like the network calls.
-        this.publisher = new ReportPublisher(service, new SnapshotBuilder(clock, new SecureRandom()), paste,
+        this.publisher = new ReportPublisher(service, new SnapshotBuilder(clock), paste,
                 new ExportWriter(), settings, messages, dataFolder.resolve("exports"), clock,
                 exec.network(), exec.mainThread());
 
@@ -98,8 +95,8 @@ public final class PluginComponents {
         ReportScreen.Deps deps = new ReportScreen.Deps(style, this.renderer, service, this.publisher,
                 (ctx, surveyId) -> HubScreen.open(admin.get(), ctx, surveyId));
         this.reportOpener = ReportScreen.opener(deps);
-        this.adminUi = new AdminUi(service, store, messages, style, this.sessions::endAllFor,
-                this.playerFlow::startPreview, this.reportOpener::open);
+        this.adminUi = new AdminUi(service, store, messages, style,
+                this.playerFlow::startPreview, this.reportOpener);
         admin.set(this.adminUi);
 
         this.joinListener = new JoinListener(plugin, server, log, service, this.sessions, this.playerFlow,
@@ -118,13 +115,11 @@ public final class PluginComponents {
         new ReportCommands(this.service, this.publisher, this.reportOpener, this.messages).register(manager);
     }
 
-    /** Ids of surveys players can currently take; captured before a reload to compare after it. */
-    /** The surveys players can take right now: OPEN, with a content lock that matches the database. */
+    /** Ids of surveys players can take right now; captured before a reload to compare after it. */
     public @NotNull Set<String> takeableSurveys() {
         return this.service.surveys().stream()
-                .filter(survey -> survey.status() == SurveyStatus.OPEN)
+                .filter(survey -> SurveyService.openAndUnchanged(this.service, survey))
                 .map(SurveyDefinition::id)
-                .filter(id -> this.service.lock(id) == SurveyLock.OK)
                 .collect(Collectors.toUnmodifiableSet());
     }
 
@@ -138,9 +133,8 @@ public final class PluginComponents {
      */
     public void endSessionsLostOnReload(@NotNull Set<String> takeableBefore, boolean locksVerified) {
         for (String id : takeableBefore) {
-            boolean stillTakeable = locksVerified
-                    && this.service.lock(id) == SurveyLock.OK
-                    && this.service.survey(id).map(survey -> survey.status() == SurveyStatus.OPEN).orElse(false);
+            boolean stillTakeable = locksVerified && this.service.survey(id)
+                    .map(survey -> SurveyService.openAndUnchanged(this.service, survey)).orElse(false);
             if (!stillTakeable) {
                 this.sessions.endAllFor(id);
             }
@@ -152,22 +146,6 @@ public final class PluginComponents {
         for (PlayerSession session : this.sessions.all()) {
             this.sessions.end(session.player());
         }
-    }
-
-    public @NotNull SessionRegistry sessions() {
-        return this.sessions;
-    }
-
-    public @NotNull PlayerFlow playerFlow() {
-        return this.playerFlow;
-    }
-
-    public @NotNull AdminUi adminUi() {
-        return this.adminUi;
-    }
-
-    public @NotNull ReportScreen.Opener reportOpener() {
-        return this.reportOpener;
     }
 
     public @NotNull JoinListener joinListener() {

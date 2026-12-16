@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.pollster.ui.player;
 
+import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.pollster.SoundPlayer;
 import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.api.flow.SurveyFlow;
@@ -9,35 +10,37 @@ import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
 import com.minecraftcitiesnetwork.pollster.api.model.Reward;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
-import com.minecraftcitiesnetwork.pollster.config.ConfigLoader;
+import com.minecraftcitiesnetwork.pollster.config.BundledMessages;
 import com.minecraftcitiesnetwork.pollster.config.Messages;
 import com.minecraftcitiesnetwork.pollster.config.Settings;
 import com.minecraftcitiesnetwork.pollster.rewards.RewardRunner;
 import com.minecraftcitiesnetwork.pollster.session.PlayerSession;
 import com.minecraftcitiesnetwork.pollster.session.SessionRegistry;
 import com.minecraftcitiesnetwork.pollster.ui.Button;
+import com.minecraftcitiesnetwork.pollster.ui.FakeScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.Screen;
-import com.minecraftcitiesnetwork.pollster.ui.ScreenContext;
 import com.minecraftcitiesnetwork.pollster.ui.Style;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import java.util.logging.Logger;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -48,6 +51,8 @@ final class PlayerTestSupport {
     static final Instant START = Instant.parse("2026-10-22T12:00:00Z");
 
     final SurveyService service = mock(SurveyService.class);
+    /** Surveys the test player has already completed, as the database would report them. */
+    final Set<String> completed = new HashSet<>();
     final RewardRunner rewards = mock(RewardRunner.class);
     final Player player = mock(Player.class);
     final UUID playerId = UUID.randomUUID();
@@ -62,26 +67,26 @@ final class PlayerTestSupport {
     final PlayerUi ui;
 
     PlayerTestSupport() {
-        try {
-            this.messages = new ConfigLoader(Files.createTempDirectory("pollster-test"),
-                    ConfigLoader.class.getClassLoader(), Logger.getLogger("test")).loadMessages();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        this.messages = BundledMessages.load();
         when(this.player.getUniqueId()).thenReturn(this.playerId);
         when(this.player.getName()).thenReturn("Alex");
         when(this.player.hasPermission(anyString())).thenReturn(false);
+        // Any player may take surveys by default (pollster.use defaults to true); tests take it away.
+        when(this.player.hasPermission("pollster.use")).thenReturn(true);
         this.online.put(this.playerId, this.player);
         when(this.service.survey(anyString()))
                 .thenAnswer(call -> Optional.ofNullable(this.surveys.get(call.<String>getArgument(0))));
         when(this.service.lock(anyString())).thenReturn(SurveyService.SurveyLock.OK);
+        when(this.service.completed(any())).thenAnswer(i -> CompletableFuture.completedFuture(Set.copyOf(this.completed)));
+        when(this.service.hasCompleted(anyString(), any()))
+                .thenAnswer(i -> CompletableFuture.completedFuture(this.completed.contains(i.<String>getArgument(0))));
         Consumer<Event> events = event -> {
             this.events.add(event);
-            if (this.cancelEvents && event instanceof org.bukkit.event.Cancellable c) {
+            if (this.cancelEvents && event instanceof Cancellable c) {
                 c.setCancelled(true);
             }
         };
-        this.ui = new PlayerUi(this.service, this.sessions, this.rewards, this.messages, Style.defaults(),
+        this.ui = new PlayerUi(this.service, this.sessions, this.rewards, this.messages, new Style(new MessageContainer()),
                 new Settings(null, null, 0, null, null), new SoundPlayer(new Settings.Sounds(null, null, null, null)),
                 events, id -> Optional.ofNullable(this.online.get(id)));
     }
@@ -96,8 +101,8 @@ final class PlayerTestSupport {
         return this.sessions.start(this.playerId, flow, preview);
     }
 
-    FakeContext context() {
-        return new FakeContext(this.player);
+    FakeScreenContext context() {
+        return new FakeScreenContext(this.player);
     }
 
     static SurveyDefinition survey(String id, SurveyStatus status, List<Reward> rewards, Question... questions) {
@@ -152,26 +157,4 @@ final class PlayerTestSupport {
     }
 
     /** Captures the screens a click opens and serves input values by key. */
-    static final class FakeContext implements ScreenContext {
-        final Player player;
-        final List<Screen> opened = new ArrayList<>();
-        final Map<String, String> texts = new HashMap<>();
-        final Map<String, Boolean> bools = new HashMap<>();
-        boolean closed;
-
-        FakeContext(Player player) {
-            this.player = player;
-        }
-
-        @Override public Player player() { return this.player; }
-        @Override public String text(String key) { return this.texts.get(key); }
-        @Override public Boolean bool(String key) { return this.bools.get(key); }
-        @Override public Float number(String key) { return null; }
-        @Override public void open(Screen screen) { this.opened.add(screen); }
-        @Override public void close() { this.closed = true; }
-
-        Screen last() {
-            return this.opened.get(this.opened.size() - 1);
-        }
-    }
 }

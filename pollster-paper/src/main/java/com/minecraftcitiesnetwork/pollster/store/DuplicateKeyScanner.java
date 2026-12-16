@@ -68,7 +68,8 @@ final class DuplicateKeyScanner {
                 return Optional.of("Duplicate key \"" + key + "\" on line " + (i + 1) + ".");
             }
             if (BLOCK_SCALAR_START.matcher(line).find()) {
-                skipAbove = m.group(1).length();
+                // The key's own column, not the dash's: the item's next keys sit at that column.
+                skipAbove = column;
             }
         }
         return Optional.empty();

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.minecraftcitiesnetwork.pollster.CapturingLog;
 import com.minecraftcitiesnetwork.pollster.api.model.Option;
 import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.QuestionType;
@@ -15,7 +16,13 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -43,11 +50,6 @@ class SurveyStoreTest {
                         new Question("many", QuestionType.MULTIPLE, "Pick some", opts, false, 0, 2, null),
                         new Question("many2", QuestionType.MULTIPLE, "Pick more", opts, true, 1, 0, null),
                         new Question("yn", QuestionType.YES_NO, "Sure?", List.of(), true, 0, 0, null)));
-    }
-
-    private static SurveyDefinition withId(SurveyDefinition s, String id) {
-        return new SurveyDefinition(id, s.name(), s.description(), s.status(), s.anonymous(), s.featured(),
-                s.requiresPermission(), s.rewards(), s.questions());
     }
 
     private SurveyStore store() {
@@ -154,22 +156,22 @@ class SurveyStoreTest {
     void save_concurrentWritesKeepEverySurvey() throws Exception {
         SurveyStore store = store();
         int count = 40;
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
-        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
-        List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
         try {
             for (int i = 0; i < count; i++) {
                 String id = "survey-" + i;
                 futures.add(pool.submit(() -> {
                     go.await();
-                    store.save(withId(everything(), id));
+                    store.save(everything().withId(id));
                     // Same id from several threads at once must not trip over a shared temp file.
-                    store.save(withId(everything(), "shared-one"));
+                    store.save(everything().withId("shared-one"));
                     return null;
                 }));
             }
             go.countDown();
-            for (java.util.concurrent.Future<?> future : futures) {
+            for (Future<?> future : futures) {
                 future.get();
             }
         } finally {
@@ -186,26 +188,17 @@ class SurveyStoreTest {
         for (String name : List.of("good.yml", "bad-yaml.yml", "unknown-type.yml", "dup-keys.yml")) {
             Files.copy(fixture(name), this.dir.resolve(name));
         }
-        Logger log = Logger.getLogger("pollster-store-test-" + System.nanoTime());
-        log.setUseParentHandlers(false);
-        List<java.util.logging.LogRecord> records = new java.util.ArrayList<>();
-        log.addHandler(new java.util.logging.Handler() {
-            @Override public void publish(java.util.logging.LogRecord record) { records.add(record); }
-            @Override public void flush() { }
-            @Override public void close() { }
-        });
-        new SurveyStore(this.dir, log).loadAll();
+        CapturingLog log = new CapturingLog();
+        new SurveyStore(this.dir, log.logger).loadAll();
 
-        assertEquals(3, records.size(), records.stream().map(java.util.logging.LogRecord::getMessage).toList()
-                .toString());
+        assertEquals(3, log.records.size(), log.messages().toString());
         for (String name : List.of("bad-yaml.yml", "unknown-type.yml", "dup-keys.yml")) {
-            List<String> lines = records.stream().map(java.util.logging.LogRecord::getMessage)
-                    .filter(m -> m.contains(name)).toList();
+            List<String> lines = log.messages().stream().filter(m -> m.contains(name)).toList();
             assertEquals(1, lines.size(), name);
             String line = lines.get(0);
             assertTrue(line.startsWith("Skipping survey file " + name + ": "), line);
             assertFalse(line.contains("\n") || line.contains("\r"), "one line only: " + line);
-            assertEquals(java.util.logging.Level.WARNING, records.stream()
+            assertEquals(Level.WARNING, log.records.stream()
                     .filter(r -> r.getMessage().contains(name)).findFirst().orElseThrow().getLevel());
         }
     }

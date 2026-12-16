@@ -1,12 +1,17 @@
 package com.minecraftcitiesnetwork.pollster.backend.mapper;
 
+import com.minecraftcitiesnetwork.pollster.backend.TextAnswerRow;
+import com.minecraftcitiesnetwork.pollster.backend.UuidBinaryTypeHandler;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
-/** Aggregate queries. Rows come back as maps keyed by the column aliases below. */
+/** Aggregate queries. Counting rows come back as maps keyed by the column aliases below. */
 public interface ReportMapper {
 
     @Select("""
@@ -46,9 +51,14 @@ public interface ReportMapper {
 
     @Select("""
             SELECT a.question_key AS questionKey, a.text_value AS textValue,
-                   r.player_uuid AS player, r.submitted_at AS submittedAt
+                   r.player_uuid AS player
             FROM pollster_answers a JOIN pollster_responses r ON r.id = a.response_id
             WHERE r.survey_id = #{surveyId} AND a.text_value IS NOT NULL
             ORDER BY r.submitted_at, a.id""")
-    List<Map<String, Object>> texts(@Param("surveyId") String surveyId);
+    // Every column is typed here: a BINARY column read into a Map has no Java type MyBatis can infer.
+    @ConstructorArgs({
+            @Arg(column = "questionKey", javaType = String.class),
+            @Arg(column = "textValue", javaType = String.class),
+            @Arg(column = "player", javaType = UUID.class, typeHandler = UuidBinaryTypeHandler.class)})
+    List<TextAnswerRow> texts(@Param("surveyId") String surveyId);
 }

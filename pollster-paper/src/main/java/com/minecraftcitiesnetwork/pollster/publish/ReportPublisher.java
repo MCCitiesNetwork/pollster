@@ -1,7 +1,7 @@
 package com.minecraftcitiesnetwork.pollster.publish;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.pollster.Failures;
 import com.minecraftcitiesnetwork.pollster.SurveyService;
 import com.minecraftcitiesnetwork.pollster.backend.SurveyStateRecord;
 import com.minecraftcitiesnetwork.pollster.config.MessageKeys;
@@ -61,27 +61,22 @@ public final class ReportPublisher {
 
     /** Uploads the report and sends {@code publish.success} (clickable link) or {@code publish.failed}. */
     public @NotNull CompletableFuture<Void> publish(@NotNull Audience sender, @NotNull String surveyId) {
-        if (this.service.survey(surveyId).isEmpty()) {
-            return unavailable(sender);
-        }
         Settings.Publishing publishing = this.settings.get().publishing();
         return snapshotBytes(surveyId)
                 .thenCompose(json -> this.paste.upload(json, URI.create(publishing.pasteUrl()),
                         URI.create(publishing.viewerUrl()), publishing.timeout()))
-                .exceptionally(error -> new PublishResult.Failed(reason(error)))
-                .thenAcceptAsync(result -> sender.sendMessage(switch (result) {
-                    case PublishResult.Published published -> this.messages.get().messageFor(
-                            MessageKeys.PUBLISH_SUCCESS, MessageContainer.markup("link", link(published.link())));
-                    case PublishResult.Failed failed -> this.messages.get().messageFor(
-                            MessageKeys.PUBLISH_FAILED, MessageContainer.value("reason", failed.reason()));
-                }), this.mainThread);
+                .handleAsync((result, error) -> error != null ? failed(MessageKeys.PUBLISH_FAILED, error)
+                        : switch (result) {
+                            case PublishResult.Published published -> this.messages.get().messageFor(
+                                    MessageKeys.PUBLISH_SUCCESS, MessageContainer.markup("link", link(published.link())));
+                            case PublishResult.Failed failed -> this.messages.get().messageFor(
+                                    MessageKeys.PUBLISH_FAILED, MessageContainer.value("reason", failed.reason()));
+                        }, this.mainThread)
+                .thenAccept(sender::sendMessage);
     }
 
     /** Writes the report to the exports folder and sends {@code export.success} or {@code export.failed}. */
     public @NotNull CompletableFuture<Void> export(@NotNull Audience sender, @NotNull String surveyId) {
-        if (this.service.survey(surveyId).isEmpty()) {
-            return unavailable(sender);
-        }
         return snapshotBytes(surveyId)
                 .thenApplyAsync(json -> {
                     try {
@@ -93,39 +88,36 @@ public final class ReportPublisher {
                 .handleAsync((path, error) -> error == null
                         ? this.messages.get().messageFor(MessageKeys.EXPORT_SUCCESS,
                                 MessageContainer.value("path", path.toString()))
-                        : this.messages.get().messageFor(MessageKeys.EXPORT_FAILED,
-                                MessageContainer.value("reason", reason(error))), this.mainThread)
+                        : failed(MessageKeys.EXPORT_FAILED, error), this.mainThread)
                 .thenAccept(sender::sendMessage);
     }
 
     private CompletableFuture<byte[]> snapshotBytes(String surveyId) {
-        // report() completes on the main thread, so the cached state read here is main-thread safe.
-        return this.service.report(surveyId).thenApply(report -> {
+        // report() completes on the main thread, so the cached state is read there. Building and
+        // serialising grow with the answers, so they run on the IO executor, and so does the
+        // upload that follows.
+        return this.service.report(surveyId).thenCompose(report -> {
             Optional<SurveyStateRecord> state = this.service.cachedState(surveyId);
             Instant opened = state.map(SurveyStateRecord::openedAt).orElse(null);
             Instant closed = state.map(SurveyStateRecord::closedAt).orElse(null);
-            ObjectNode snapshot = this.snapshots.build(report, opened, closed);
-            return this.snapshots.toBytes(snapshot);
+            return CompletableFuture.supplyAsync(
+                    () -> this.snapshots.toBytes(this.snapshots.build(report, opened, closed)), this.io);
         });
     }
 
-    private CompletableFuture<Void> unavailable(Audience sender) {
-        sender.sendMessage(this.messages.get().messageFor(MessageKeys.SURVEY_UNAVAILABLE));
-        return CompletableFuture.completedFuture(null);
+    /**
+     * A failure as the sender sees it: a refusal the service words itself (such as a survey deleted
+     * meanwhile) in its configured words, anything else as {@code failedKey} with the reason.
+     */
+    private Component failed(String failedKey, Throwable error) {
+        String refusal = Failures.refusalKey(error);
+        return refusal != null ? this.messages.get().messageFor(refusal)
+                : this.messages.get().messageFor(failedKey, MessageContainer.value("reason", Failures.describe(error)));
     }
 
     private static Component link(URI uri) {
         String url = uri.toString();
         return Component.text(url, NamedTextColor.AQUA, TextDecoration.UNDERLINED)
                 .clickEvent(ClickEvent.openUrl(url));
-    }
-
-    private static String reason(Throwable error) {
-        Throwable cause = error;
-        while (cause instanceof CompletionException && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        String message = cause.getMessage();
-        return message == null || message.isBlank() ? cause.getClass().getSimpleName() : message;
     }
 }

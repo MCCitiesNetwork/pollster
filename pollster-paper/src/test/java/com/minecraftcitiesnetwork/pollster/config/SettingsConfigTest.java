@@ -25,10 +25,23 @@ class SettingsConfigTest {
         assertEquals(Duration.ofSeconds(60), s.reminders().idle());
         assertEquals(Duration.ofSeconds(300), s.reminders().repeat());
         assertEquals(255, s.textMaxLength());
-        assertEquals("https://bytebin.lucko.me", s.publishing().pasteUrl());
+        assertEquals("https://api.pastes.dev", s.publishing().pasteUrl());
         assertEquals("https://mccitiesnetwork.github.io/pollster", s.publishing().viewerUrl());
         assertEquals(Duration.ofSeconds(10), s.publishing().timeout());
         assertTrue(Files.exists(this.dir.resolve("defaults/default-settings.yml")));
+    }
+
+    @Test
+    void settings_aCompleteFileIsLeftAsWritten_soTheAdminsCommentsSurvive() throws Exception {
+        // Saving drops comments, so a file that needed nothing filled in is not rewritten.
+        ConfigTestSupport.loader(this.dir).load("settings.yml", Settings.class);
+        Path file = this.dir.resolve("settings.yml");
+        String mine = "# Kept short for our server.\n" + Files.readString(file);
+        Files.writeString(file, mine);
+
+        ConfigTestSupport.loader(this.dir).load("settings.yml", Settings.class);
+
+        assertEquals(mine, Files.readString(file));
     }
 
     @Test
@@ -49,6 +62,13 @@ class SettingsConfigTest {
         assertEquals(Duration.ofSeconds(10), s.publishing().timeout());
         // Zero repeat is meaningful: remind once.
         assertEquals(Duration.ZERO, s.reminders().repeat());
+    }
+
+    @Test
+    void settings_aZeroIdleFallsBack_soPlayersAreNotRemindedOnEveryClick() throws Exception {
+        Files.writeString(this.dir.resolve("settings.yml"), "reminders:\n  idle: 0s\n");
+        Settings s = ConfigTestSupport.loader(this.dir).load("settings.yml", Settings.class);
+        assertEquals(Duration.ofSeconds(60), s.reminders().idle());
     }
 
     @Test

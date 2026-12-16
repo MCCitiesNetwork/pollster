@@ -1,3 +1,5 @@
+import { barWidth, largest } from '../maths';
+
 interface Props {
   selections: Record<string, number>;
 }
@@ -7,7 +9,7 @@ export function MultipleDistribution({ selections }: Props) {
     .map(([count, respondents]) => ({ count: Number(count), respondents }))
     .sort((a, b) => a.count - b.count);
   if (rows.length === 0) return null;
-  const max = Math.max(...rows.map((r) => r.respondents));
+  const max = largest(rows.map((r) => r.respondents));
 
   return (
     <div className="distribution">
@@ -19,12 +21,14 @@ export function MultipleDistribution({ selections }: Props) {
               <span className="bar-label">
                 {r.count} {r.count === 1 ? 'selection' : 'selections'}
               </span>
-              <span className="bar-value">{r.respondents} respondents</span>
+              <span className="bar-value">
+                {r.respondents} {r.respondents === 1 ? 'respondent' : 'respondents'}
+              </span>
             </div>
             <div className="bar-track" aria-hidden="true">
               <div
                 className="bar-fill alt"
-                style={{ width: `${max > 0 ? (r.respondents / max) * 100 : 0}%` }}
+                style={{ width: barWidth(r.respondents, max) }}
               />
             </div>
           </li>

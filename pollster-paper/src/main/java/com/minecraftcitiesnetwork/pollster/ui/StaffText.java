@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -30,5 +31,13 @@ public final class StaffText {
 
     public static @NotNull Component render(@NotNull String text) {
         return RESTRICTED.deserialize(text);
+    }
+
+    /**
+     * The words of staff text without its look, for places that show no formatting (the report
+     * dialog's labels, the web page). A tag the game shows literally stays literal here too.
+     */
+    public static @NotNull String plain(@NotNull String text) {
+        return PlainTextComponentSerializer.plainText().serialize(render(text));
     }
 }

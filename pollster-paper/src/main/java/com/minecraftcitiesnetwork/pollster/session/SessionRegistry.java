@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -39,6 +40,15 @@ public final class SessionRegistry {
         return Optional.ofNullable(this.sessions.get(player));
     }
 
+    /**
+     * The token of the player's current session, or empty without one. Two readings that differ
+     * mean a session started or ended in between.
+     */
+    public @NotNull OptionalLong token(@NotNull UUID player) {
+        PlayerSession session = this.sessions.get(player);
+        return session == null ? OptionalLong.empty() : OptionalLong.of(session.token());
+    }
+
     public boolean isCurrent(@NotNull UUID player, long token) {
         PlayerSession session = this.sessions.get(player);
         return session != null && session.token() == token;
@@ -50,6 +60,17 @@ public final class SessionRegistry {
 
     public void end(@NotNull UUID player) {
         this.sessions.remove(player);
+    }
+
+    /** Ends the player's session only if it is still the one with this token. */
+    public void end(@NotNull UUID player, long token) {
+        this.sessions.computeIfPresent(player, (id, session) -> session.token() == token ? null : session);
+    }
+
+    /** True when the player has since started a session other than the one with this token. */
+    public boolean replaced(@NotNull UUID player, long token) {
+        PlayerSession session = this.sessions.get(player);
+        return session != null && session.token() != token;
     }
 
     /** Ends every session on the survey, for when it is closed, deleted or edited. */

@@ -8,6 +8,8 @@ import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Map;
+
 /** Fired on the main thread before a response is saved. Cancelling discards the submission. */
 public final class SurveySubmitEvent extends Event implements Cancellable {
 
@@ -15,9 +17,9 @@ public final class SurveySubmitEvent extends Event implements Cancellable {
 
     private final Player player;
     private final SurveyDefinition survey;
-    private final java.util.Map<String, Answer> answers;
+    private final Map<String, Answer> answers;
 
-    public SurveySubmitEvent(@NotNull Player player, @NotNull SurveyDefinition survey, @NotNull java.util.Map<String, Answer> answers) {
+    public SurveySubmitEvent(@NotNull Player player, @NotNull SurveyDefinition survey, @NotNull Map<String, Answer> answers) {
         this.player = player;
         this.survey = survey;
         this.answers = answers;
@@ -31,7 +33,7 @@ public final class SurveySubmitEvent extends Event implements Cancellable {
         return this.survey;
     }
 
-    public @NotNull java.util.Map<String, Answer> answers() {
+    public @NotNull Map<String, Answer> answers() {
         return this.answers;
     }
 

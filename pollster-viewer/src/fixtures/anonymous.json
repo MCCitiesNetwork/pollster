@@ -107,88 +107,88 @@
     "shownTo" : 30,
     "skipped" : 2,
     "answers" : [ {
-      "text" : "Improve the spawn signs",
-      "player" : null
-    }, {
-      "text" : "Fix the lag at the market",
-      "player" : null
-    }, {
-      "text" : "Great work so far",
-      "player" : null
-    }, {
-      "text" : "Celebrate city anniversaries",
-      "player" : null
-    }, {
-      "text" : "Needs more events",
-      "player" : null
-    }, {
-      "text" : "More tutorials for new players",
-      "player" : null
-    }, {
-      "text" : "Hold more build contests",
-      "player" : null
-    }, {
-      "text" : "Keep the build limits as they are",
-      "player" : null
-    }, {
-      "text" : "A tram line would be great",
-      "player" : null
-    }, {
-      "text" : "More space for new builders",
-      "player" : null
-    }, {
       "text" : "Better public transport please",
-      "player" : null
-    }, {
-      "text" : "Wider sidewalks",
-      "player" : null
-    }, {
-      "text" : "Please add a city hall",
-      "player" : null
-    }, {
-      "text" : "More police presence",
-      "player" : null
-    }, {
-      "text" : "Use <b>x</b> in this reply",
-      "player" : null
-    }, {
-      "text" : "Keep the server friendly",
       "player" : null
     }, {
       "text" : "More parks near the spawn",
       "player" : null
     }, {
-      "text" : "Nothing to add",
-      "player" : null
-    }, {
-      "text" : "Protect old buildings",
-      "player" : null
-    }, {
-      "text" : "Add a library",
-      "player" : null
-    }, {
-      "text" : "Let players vote more often",
-      "player" : null
-    }, {
-      "text" : "Clearer plot rules",
-      "player" : null
-    }, {
-      "text" : "Less noise from farms",
-      "player" : null
-    }, {
-      "text" : "Faster road building tools",
-      "player" : null
-    }, {
-      "text" : "Open the north district",
+      "text" : "I like the current mayor",
       "player" : null
     }, {
       "text" : "Lower taxes on small shops",
       "player" : null
     }, {
-      "text" : "I like the current mayor",
+      "text" : "Faster road building tools",
+      "player" : null
+    }, {
+      "text" : "Keep the build limits as they are",
+      "player" : null
+    }, {
+      "text" : "Needs more events",
+      "player" : null
+    }, {
+      "text" : "Please add a city hall",
+      "player" : null
+    }, {
+      "text" : "Fix the lag at the market",
+      "player" : null
+    }, {
+      "text" : "Wider sidewalks",
+      "player" : null
+    }, {
+      "text" : "Less noise from farms",
+      "player" : null
+    }, {
+      "text" : "More police presence",
+      "player" : null
+    }, {
+      "text" : "Nothing to add",
+      "player" : null
+    }, {
+      "text" : "Great work so far",
+      "player" : null
+    }, {
+      "text" : "Let players vote more often",
+      "player" : null
+    }, {
+      "text" : "Use <b>x</b> in this reply",
+      "player" : null
+    }, {
+      "text" : "Clearer plot rules",
+      "player" : null
+    }, {
+      "text" : "More space for new builders",
+      "player" : null
+    }, {
+      "text" : "A tram line would be great",
+      "player" : null
+    }, {
+      "text" : "Open the north district",
+      "player" : null
+    }, {
+      "text" : "Hold more build contests",
+      "player" : null
+    }, {
+      "text" : "Keep the server friendly",
+      "player" : null
+    }, {
+      "text" : "Add a library",
+      "player" : null
+    }, {
+      "text" : "Improve the spawn signs",
       "player" : null
     }, {
       "text" : "Reduce the plot price",
+      "player" : null
+    }, {
+      "text" : "More tutorials for new players",
+      "player" : null
+    }, {
+      "text" : "Celebrate city anniversaries",
+      "player" : null
+    }, {
+      "text" : "Protect old buildings",
       "player" : null
     } ]
   }, {

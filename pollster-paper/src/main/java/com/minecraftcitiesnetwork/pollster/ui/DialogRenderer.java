@@ -19,8 +19,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
 /** Turns a {@link Screen} into a Paper dialog and wires its buttons to {@link ScreenContext}. */
 public final class DialogRenderer {
@@ -42,16 +45,14 @@ public final class DialogRenderer {
             .lifetime(BUTTON_LIFETIME)
             .build();
 
+    /** Shows {@code screen}, or its denied message if the player may not see it; see {@link Screen}. */
     public void show(@NotNull Player player, @NotNull Screen screen) {
-        player.showDialog(render(screen, player));
+        if (screen.admit(player)) {
+            player.showDialog(render(screen, player));
+        }
     }
 
-    /** Builds the dialog without a viewer; button clicks resolve the player from the audience. */
-    public @NotNull Dialog render(@NotNull Screen screen) {
-        return render(screen, null);
-    }
-
-    private @NotNull Dialog render(@NotNull Screen screen, @Nullable Player viewer) {
+    private @NotNull Dialog render(@NotNull Screen screen, @NotNull Player viewer) {
         List<DialogBody> body = new ArrayList<>();
         for (Component line : screen.body()) {
             body.add(DialogBody.plainMessage(line));
@@ -60,16 +61,19 @@ public final class DialogRenderer {
         for (Input input : screen.inputs()) {
             inputs.add(toDialogInput(input));
         }
+        // Callbacks live for minutes, so they keep only the requirement, the inputs and the viewer's
+        // id, not the whole screen or a Player that may have logged out.
+        Screen.Requirement held = screen.requirement();
+        UUID viewerId = viewer.getUniqueId();
+        Map<String, Input> offered = new HashMap<>();
+        screen.inputs().forEach(input -> offered.put(input.key(), input));
         List<ActionButton> buttons = new ArrayList<>();
         for (Button button : screen.buttons()) {
             ActionButton.Builder builder = ActionButton.builder(button.label())
                     .width(button.width())
-                    .action(DialogAction.customClick((response, audience) -> {
-                        Player player = viewer != null ? viewer : (audience instanceof Player p ? p : null);
-                        if (player != null) {
-                            button.onClick().accept(new Context(player, response));
-                        }
-                    }, this.clickOptions));
+                    .action(DialogAction.customClick((response, audience) -> clicker(viewerId, audience)
+                            .ifPresent(player -> button.onClick().accept(new Context(player, response, held, offered))),
+                            this.clickOptions));
             if (button.tooltip() != null) {
                 builder.tooltip(button.tooltip());
             }
@@ -91,6 +95,34 @@ public final class DialogRenderer {
                 empty.type(DialogType.multiAction(buttons).columns(screen.columns()).build());
             }
         });
+    }
+
+    /**
+     * Who a click acts for, if anyone. Paper runs a callback for whoever sends its id, so a dialog
+     * shown to one player must not act for another who sends the same id.
+     */
+    static @NotNull Optional<Player> clicker(@NotNull UUID viewerId, @NotNull Audience sender) {
+        if (!(sender instanceof Player player) || !viewerId.equals(player.getUniqueId())) {
+            return Optional.empty();
+        }
+        return Optional.of(player);
+    }
+
+    /**
+     * The value a screen sees for {@code key}: what the client sent, or null (not submitted) when
+     * the input would not allow it. A modified client can send any text or option key; this is the
+     * one place that holds it to what the dialog offered.
+     */
+    static @Nullable String submitted(@NotNull Map<String, Input> inputs, @NotNull String key, @Nullable String value) {
+        Input input = inputs.get(key);
+        return value == null || input == null || input.allows(value) ? value : null;
+    }
+
+    /** Like {@link #submitted}, for the number a slider sends. */
+    static @Nullable Float submittedNumber(@NotNull Map<String, Input> inputs, @NotNull String key,
+                                           @Nullable Float value) {
+        Input input = inputs.get(key);
+        return value == null || input == null || input.allows(value) ? value : null;
     }
 
     /** The key an input is sent to the client under; see {@link #KEY_PREFIX}. */
@@ -137,10 +169,17 @@ public final class DialogRenderer {
     private final class Context implements ScreenContext {
         private final Player player;
         private final DialogResponseView response;
+        /** The requirement of the screen whose button was clicked: what it opens inherits it. */
+        private final Screen.@Nullable Requirement held;
+        /** The screen's inputs by key, to hold each submitted value to what the dialog offered. */
+        private final Map<String, Input> offered;
 
-        private Context(Player player, DialogResponseView response) {
+        private Context(Player player, DialogResponseView response, Screen.@Nullable Requirement held,
+                        Map<String, Input> offered) {
             this.player = player;
             this.response = response;
+            this.held = held;
+            this.offered = offered;
         }
 
         @Override
@@ -150,7 +189,7 @@ public final class DialogRenderer {
 
         @Override
         public @Nullable String text(@NotNull String key) {
-            return this.response == null ? null : this.response.getText(dialogKey(key));
+            return this.response == null ? null : submitted(this.offered, key, this.response.getText(dialogKey(key)));
         }
 
         @Override
@@ -160,12 +199,13 @@ public final class DialogRenderer {
 
         @Override
         public @Nullable Float number(@NotNull String key) {
-            return this.response == null ? null : this.response.getFloat(dialogKey(key));
+            return this.response == null ? null
+                    : submittedNumber(this.offered, key, this.response.getFloat(dialogKey(key)));
         }
 
         @Override
         public void open(@NotNull Screen screen) {
-            show(this.player, screen);
+            show(this.player, screen.inheriting(this.held));
         }
 
         @Override

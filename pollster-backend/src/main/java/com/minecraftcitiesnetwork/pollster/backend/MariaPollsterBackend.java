@@ -12,8 +12,7 @@ import com.minecraftcitiesnetwork.pollster.backend.mapper.ResponseMapper;
 import com.minecraftcitiesnetwork.pollster.backend.mapper.SurveyStateMapper;
 import org.apache.ibatis.session.SqlSession;
 
-import java.sql.SQLIntegrityConstraintViolationException;
-import java.sql.Timestamp;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,8 +24,13 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public final class MariaPollsterBackend implements PollsterBackend {
+
+    /** MariaDB and MySQL's error code for a duplicate unique or primary key. */
+    private static final int DUPLICATE_KEY = 1062;
 
     private final PollsterDatabase database;
 
@@ -36,10 +40,14 @@ public final class MariaPollsterBackend implements PollsterBackend {
 
     @Override
     public OpenResult open(String surveyId, String contentHash, Instant now) {
+        // A plain insert, so a value the column cannot hold is an error; INSERT IGNORE stored it cut short.
         try (SqlSession session = this.database.openSession()) {
-            int inserted = session.getMapper(SurveyStateMapper.class).insertIgnore(surveyId, contentHash, now);
+            if (!insertedUnlessDuplicate(session,
+                    () -> session.getMapper(SurveyStateMapper.class).insert(surveyId, contentHash, now))) {
+                return new OpenResult.AlreadyOpened();
+            }
             session.commit();
-            return inserted == 0 ? new OpenResult.AlreadyOpened() : new OpenResult.Opened();
+            return new OpenResult.Opened();
         }
     }
 
@@ -67,6 +75,14 @@ public final class MariaPollsterBackend implements PollsterBackend {
     }
 
     @Override
+    public Map<String, SurveyStateRecord> states() {
+        try (SqlSession session = this.database.openSession()) {
+            return session.getMapper(SurveyStateMapper.class).selectAll().stream()
+                    .collect(Collectors.toUnmodifiableMap(SurveyStateRecord::surveyId, Function.identity()));
+        }
+    }
+
+    @Override
     public SubmitResult submit(ResponseSubmission submission) {
         try (SqlSession session = this.database.openSession()) {
             // Locking the state row serializes submits for one survey, so the checks below cannot
@@ -82,30 +98,44 @@ public final class MariaPollsterBackend implements PollsterBackend {
                 return new SubmitResult.ContentChanged();
             }
             ResponseMapper responses = session.getMapper(ResponseMapper.class);
-            try {
-                responses.insert(submission.surveyId(), submission.player(), submission.startedAt(),
-                        submission.submittedAt());
-            } catch (RuntimeException ex) {
-                if (isDuplicateKey(ex)) {
-                    session.rollback();
-                    return new SubmitResult.AlreadyResponded();
-                }
-                throw ex;
+            NewResponse row = new NewResponse(submission.surveyId(), submission.player(),
+                    submission.startedAt(), submission.submittedAt());
+            if (!insertedUnlessDuplicate(session, () -> responses.insert(row))) {
+                return new SubmitResult.AlreadyResponded();
             }
-            long responseId = responses.lastInsertId();
-            AnswerMapper answers = session.getMapper(AnswerMapper.class);
-            for (AnswerRowInput row : submission.answers()) {
-                answers.insert(responseId, row.questionKey(), row.optionKey(), row.text());
+            long responseId = row.getId();
+            if (!submission.answers().isEmpty()) {
+                session.getMapper(AnswerMapper.class).insertAll(responseId, submission.answers());
             }
             session.commit();
             return new SubmitResult.Saved(responseId);
         }
     }
 
-    /** MyBatis may wrap the driver's exception, so the whole cause chain is searched. */
+    /**
+     * Runs {@code insert}, and on a duplicate key rolls the session back and returns false. Any other
+     * error is thrown as it came.
+     */
+    private static boolean insertedUnlessDuplicate(SqlSession session, Runnable insert) {
+        try {
+            insert.run();
+            return true;
+        } catch (RuntimeException ex) {
+            if (isDuplicateKey(ex)) {
+                session.rollback();
+                return false;
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * Only a duplicate key: other integrity errors (a NOT NULL column left empty) are bugs, not a
+     * second response. MyBatis may wrap the driver's exception, so the whole cause chain is searched.
+     */
     private static boolean isDuplicateKey(Throwable throwable) {
         for (Throwable t = throwable; t != null; t = t.getCause()) {
-            if (t instanceof SQLIntegrityConstraintViolationException) {
+            if (t instanceof SQLException sql && sql.getErrorCode() == DUPLICATE_KEY) {
                 return true;
             }
         }
@@ -115,7 +145,14 @@ public final class MariaPollsterBackend implements PollsterBackend {
     @Override
     public boolean hasResponded(String surveyId, UUID player) {
         try (SqlSession session = this.database.openSession()) {
-            return session.getMapper(ResponseMapper.class).countFor(surveyId, player) > 0;
+            return session.getMapper(ResponseMapper.class).exists(surveyId, player);
+        }
+    }
+
+    @Override
+    public int responseCount(String surveyId) {
+        try (SqlSession session = this.database.openSession()) {
+            return session.getMapper(ResponseMapper.class).countBySurvey(surveyId);
         }
     }
 
@@ -140,8 +177,12 @@ public final class MariaPollsterBackend implements PollsterBackend {
     @Override
     public void deleteSurveyData(String surveyId) {
         try (SqlSession session = this.database.openSession()) {
+            // The state row first, as submit takes it: taking the response locks first deadlocked
+            // with a submit that held the state row and waited to insert a response.
+            SurveyStateMapper states = session.getMapper(SurveyStateMapper.class);
+            states.selectForUpdate(surveyId);
             session.getMapper(ResponseMapper.class).deleteBySurvey(surveyId);
-            session.getMapper(SurveyStateMapper.class).delete(surveyId);
+            states.delete(surveyId);
             session.commit();
         }
     }
@@ -180,10 +221,9 @@ public final class MariaPollsterBackend implements PollsterBackend {
                                 ((Number) row.get("respondents")).intValue());
             }
             Map<String, List<TextAnswer>> texts = new HashMap<>();
-            for (Map<String, Object> row : mapper.texts(surveyId)) {
-                texts.computeIfAbsent((String) row.get("questionKey"), k -> new ArrayList<>())
-                        .add(new TextAnswer((String) row.get("textValue"), UuidBinaryTypeHandler.fromBytes((byte[]) row.get("player")),
-                                ((Timestamp) row.get("submittedAt")).toInstant()));
+            for (TextAnswerRow row : mapper.texts(surveyId)) {
+                texts.computeIfAbsent(row.questionKey(), k -> new ArrayList<>())
+                        .add(new TextAnswer(row.textValue(), row.player()));
             }
 
             Map<String, QuestionTally> tallies = new HashMap<>();

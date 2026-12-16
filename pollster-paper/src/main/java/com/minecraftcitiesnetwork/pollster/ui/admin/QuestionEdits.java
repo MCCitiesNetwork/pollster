@@ -6,7 +6,7 @@ import com.minecraftcitiesnetwork.pollster.api.model.Option;
 import com.minecraftcitiesnetwork.pollster.api.model.Question;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyDefinition;
 import com.minecraftcitiesnetwork.pollster.api.model.SurveyIds;
-import com.minecraftcitiesnetwork.pollster.api.model.SurveyStatus;
+import com.minecraftcitiesnetwork.pollster.api.text.CodePoints;
 import com.minecraftcitiesnetwork.pollster.config.MessageKeys;
 import org.jetbrains.annotations.NotNull;
 
@@ -38,7 +38,7 @@ public final class QuestionEdits {
     }
 
     public static @NotNull EditResult add(@NotNull SurveyDefinition s, @NotNull Question q) {
-        if (s.status() != SurveyStatus.DRAFT) {
+        if (!s.status().contentEditable()) {
             return locked();
         }
         if (s.question(q.key()).isPresent()) {
@@ -50,10 +50,10 @@ public final class QuestionEdits {
     }
 
     public static @NotNull EditResult replace(@NotNull SurveyDefinition s, @NotNull String key, @NotNull Question q) {
-        if (s.status() != SurveyStatus.DRAFT) {
+        if (!s.status().contentEditable()) {
             return locked();
         }
-        int index = indexOf(s, key);
+        int index = s.indexOf(key);
         if (index < 0) {
             return new Rejected(MessageKeys.EDITOR_UNKNOWN_QUESTION, List.of(key));
         }
@@ -73,10 +73,10 @@ public final class QuestionEdits {
 
     /** Moves a question by {@code delta} places; moving past either end changes nothing. */
     public static @NotNull EditResult move(@NotNull SurveyDefinition s, @NotNull String key, int delta) {
-        if (s.status() != SurveyStatus.DRAFT) {
+        if (!s.status().contentEditable()) {
             return locked();
         }
-        int index = indexOf(s, key);
+        int index = s.indexOf(key);
         if (index < 0) {
             return new Rejected(MessageKeys.EDITOR_UNKNOWN_QUESTION, List.of(key));
         }
@@ -91,7 +91,7 @@ public final class QuestionEdits {
         // A condition may only look backwards, so every question must still come after what it refers to.
         for (int i = 0; i < questions.size(); i++) {
             for (String referenced : referencedKeys(questions.get(i))) {
-                int referencedIndex = indexOf(result, referenced);
+                int referencedIndex = result.indexOf(referenced);
                 if (referencedIndex >= i) {
                     return new Rejected(MessageKeys.EDITOR_MOVE_BREAKS_CONDITION,
                             List.of(questions.get(i).key(), referenced));
@@ -102,10 +102,11 @@ public final class QuestionEdits {
     }
 
     public static @NotNull EditResult remove(@NotNull SurveyDefinition s, @NotNull String key) {
-        if (s.status() != SurveyStatus.DRAFT) {
+        if (!s.status().contentEditable()) {
             return locked();
         }
-        if (s.question(key).isEmpty()) {
+        int index = s.indexOf(key);
+        if (index < 0) {
             return new Rejected(MessageKeys.EDITOR_UNKNOWN_QUESTION, List.of(key));
         }
         List<String> referrers = referrers(s, key);
@@ -113,7 +114,7 @@ public final class QuestionEdits {
             return new Rejected(MessageKeys.EDITOR_REMOVE_REFERENCED, referrers);
         }
         List<Question> questions = new ArrayList<>(s.questions());
-        questions.removeIf(question -> question.key().equals(key));
+        questions.remove(index);
         return new Ok(s.withQuestions(questions));
     }
 
@@ -125,7 +126,7 @@ public final class QuestionEdits {
         List<Option> options = new ArrayList<>();
         Set<String> used = new HashSet<>();
         for (String raw : text.split("\\R")) {
-            String line = raw.strip();
+            String line = CodePoints.strip(raw);
             if (line.isEmpty()) {
                 continue;
             }
@@ -133,8 +134,8 @@ public final class QuestionEdits {
             String label = line;
             int colon = line.indexOf(':');
             if (colon > 0) {
-                String prefix = line.substring(0, colon).strip();
-                String rest = line.substring(colon + 1).strip();
+                String prefix = CodePoints.strip(line.substring(0, colon));
+                String rest = CodePoints.strip(line.substring(colon + 1));
                 if (SurveyIds.isValidKey(prefix) && !rest.isEmpty()) {
                     key = prefix;
                     label = rest;
@@ -185,15 +186,6 @@ public final class QuestionEdits {
             // A malformed condition is reported by the validator on save; it refers to nothing here.
             return Set.of();
         }
-    }
-
-    private static int indexOf(SurveyDefinition s, String key) {
-        for (int i = 0; i < s.questions().size(); i++) {
-            if (s.questions().get(i).key().equals(key)) {
-                return i;
-            }
-        }
-        return -1;
     }
 
     private static Rejected locked() {
