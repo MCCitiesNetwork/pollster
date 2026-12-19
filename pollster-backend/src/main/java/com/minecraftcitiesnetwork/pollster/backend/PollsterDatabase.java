@@ -78,6 +78,7 @@ public final class PollsterDatabase implements AutoCloseable {
     private static @NotNull SqlSessionFactory buildSessionFactory(@NotNull DataSource dataSource) {
         Environment environment = new Environment("production", new JdbcTransactionFactory(), dataSource);
         Configuration configuration = new Configuration(environment);
+        configuration.addInterceptor(new SkipParameterMetadata());
         configuration.getTypeHandlerRegistry().register(UUID.class, JdbcType.OTHER, UuidBinaryTypeHandler.class);
         configuration.addMapper(SurveyStateMapper.class);
         configuration.addMapper(ResponseMapper.class);
